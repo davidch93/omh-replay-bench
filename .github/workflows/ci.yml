@@ -1,0 +1,45 @@
+# Runs the repo's pre-commit hooks over the whole tree, as `uv run pre-commit run --all-files` does, except field-guard.
+# The guard refuses every file without the maintainer's config, and that config's patterns never leave their machine
+# (AGENTS.md, "No config, no pass"). field-guard stays a local hook.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# No token scope by default; each job asks for what it needs.
+permissions: {}
+
+# A new push to a pull request cancels the run it supersedes. Runs on main always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # Each action is pinned to a commit, with its release in the comment; Dependabot bumps both.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Dependabot doesn't track the uv version, so bump it here by hand. uv installs Python from .python-version.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.14"
+
+      - name: Install the locked dev tools
+        run: uv sync --locked
+
+      # `pre-commit run` runs only pre-commit-stage hooks, so the commit-msg guard needs no skip of its own.
+      - name: Run the hooks except field-guard
+        run: uv run --locked pre-commit run --all-files --color=always
+        env:
+          SKIP: field-guard
+          RUFF_OUTPUT_FORMAT: github

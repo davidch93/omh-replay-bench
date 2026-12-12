@@ -129,3 +129,6 @@ uv run pyrefly check
 ```
 
 To run every hook over the whole tree, field-guard included, use `uv run pre-commit run --all-files`.
+
+CI (`.github/workflows/ci.yml`) runs the same hooks on every pull request and every push to `main`, except field-guard,
+which needs your config. The guard runs only on your machine, so never commit with `--no-verify`.
