@@ -1,0 +1,11 @@
+# Environment and tool caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+/dist/
+
+# Local config names field paths and internal names; data and runs live in the data root, never here
+*.local.toml
+/data/
+/runs/

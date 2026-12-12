@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A matcher's verdict on one bundle",
+  "description": "Per side of the bundle: a grade for every labelled defect, citing the findings that reach it, and every finding no label matches as an extra.",
+  "type": "object",
+  "required": ["sides"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 1 },
+    "sides": { "type": "array", "items": { "$ref": "#/definitions/side" } }
+  },
+  "definitions": {
+    "side": {
+      "type": "object",
+      "required": ["side", "defects", "extra"],
+      "additionalProperties": false,
+      "properties": {
+        "side": { "type": "string", "maxLength": 1, "pattern": "^[A-Z]$", "description": "The bundle side graded." },
+        "defects": { "type": "array", "items": { "$ref": "#/definitions/graded" } },
+        "extra": { "type": "array", "items": { "$ref": "#/definitions/extra" } }
+      }
+    },
+    "graded": {
+      "type": "object",
+      "required": ["id", "verdict", "findings", "note"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "The labelled defect's id." },
+        "verdict": { "enum": ["hit", "partial", "miss"] },
+        "findings": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The ids of the side's findings that reach the defect: at least one for a hit or a partial, none for a miss. Empty when the side holds a raw reply, which has no ids."
+        },
+        "note": { "type": "string" }
+      }
+    },
+    "extra": {
+      "type": "object",
+      "required": ["finding", "note", "assessment", "why"],
+      "additionalProperties": false,
+      "properties": {
+        "finding": { "type": "string", "minLength": 1, "description": "The id of a finding no label matches." },
+        "note": { "type": "string", "description": "What the finding claims." },
+        "assessment": { "enum": ["likely-real", "unclear", "doubtful"] },
+        "why": { "type": "string" }
+      }
+    }
+  }
+}

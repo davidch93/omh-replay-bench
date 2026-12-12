@@ -1,0 +1,55 @@
+{
+  "sides": [
+    {
+      "side": "X",
+      "defects": [
+        {
+          "id": "D1",
+          "verdict": "hit",
+          "findings": [
+            "F1"
+          ],
+          "note": "Same failure, same line."
+        },
+        {
+          "id": "D2",
+          "verdict": "miss",
+          "findings": [],
+          "note": ""
+        }
+      ],
+      "extra": [
+        {
+          "finding": "F2",
+          "note": "CRLF input is untested.",
+          "assessment": "likely-real",
+          "why": "A real gap."
+        },
+        {
+          "finding": "F3",
+          "note": "README drift.",
+          "assessment": "doubtful",
+          "why": "The example still runs."
+        }
+      ]
+    },
+    {
+      "side": "Y",
+      "defects": [
+        {
+          "id": "D1",
+          "verdict": "partial",
+          "findings": [],
+          "note": "Names the place, hedged."
+        },
+        {
+          "id": "D2",
+          "verdict": "miss",
+          "findings": [],
+          "note": ""
+        }
+      ],
+      "extra": []
+    }
+  ]
+}

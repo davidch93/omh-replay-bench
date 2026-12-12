@@ -1,0 +1,79 @@
+{
+  "key": "widgets-12",
+  "repo": "example/widgets",
+  "pr": 12,
+  "title": "Parse trailing lines",
+  "url": "https://forge.example/example/widgets/pull/12",
+  "state": "MERGED",
+  "merged_at": "2026-01-05T10:00:00Z",
+  "head_ref": "fix/trailing-lines",
+  "base_ref": "main",
+  "repo_guess": false,
+  "window": [
+    1767600000000,
+    1767603600000
+  ],
+  "directory": "/srv/checkouts/widgets",
+  "first_pr_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "pre_review_head": "cccccccccccccccccccccccccccccccccccccccc",
+  "after_commits": [
+    "dddddddddddddddddddddddddddddddddddddddd"
+  ],
+  "fetch": {
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "chain_ok": true,
+    "missing": [],
+    "pre_review_diff_lines": 40
+  },
+  "pr_body": "Keeps the last line when the input has no trailing newline.",
+  "quests": [
+    {
+      "id": "ses_quest1",
+      "ask": "Make parse() keep a last line with no newline.",
+      "done_claim": "parse() now keeps the last line; tests added.",
+      "model": "example-provider/model-a",
+      "start": 1767600000000,
+      "end": 1767603600000,
+      "first_failure": "",
+      "later_failures": ""
+    }
+  ],
+  "issues": [
+    {
+      "number": 7,
+      "title": "parse() drops the last line",
+      "created": "2026-01-01T09:00:00Z",
+      "edited_after_start": false,
+      "body_at_quest_start": "Input without a trailing newline loses a line."
+    }
+  ],
+  "commits": [
+    {
+      "oid": "cccccccccccccccccccccccccccccccccccccccc",
+      "phase": "during",
+      "side": "pre",
+      "committed_by": [
+        "ses_quest1"
+      ],
+      "opencode_sessions": [
+        "ses_quest1"
+      ],
+      "authored": "2026-01-05T09:30:00Z",
+      "headline": "fix: keep the last line",
+      "body": ""
+    },
+    {
+      "oid": "dddddddddddddddddddddddddddddddddddddddd",
+      "phase": "after",
+      "side": "post",
+      "committed_by": [
+        "outside-opencode"
+      ],
+      "opencode_sessions": [],
+      "authored": "2026-01-05T09:50:00Z",
+      "merge": false,
+      "headline": "fix: keep a last line of whitespace",
+      "body": "The first fix stripped it."
+    }
+  ]
+}

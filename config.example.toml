@@ -1,0 +1,81 @@
+# omh-replay-bench config. Copy it to $XDG_CONFIG_HOME/omh-replay-bench/config.toml (by default
+# ~/.config/omh-replay-bench/config.toml) and edit it there. Never commit the copy: it names your field repos and hosts.
+#
+# This file documents every key the tool reads. A key left out takes its default; an unknown key is an error, so a
+# misspelt section fails instead of being skipped. Without the file, `bench guard` refuses every commit, because the
+# patterns below are the only list of your internal names.
+
+[roots]
+# Where sets, suites, runs and rounds live: an absolute path, or one starting with ~, and never inside this repo.
+# Default: $XDG_DATA_HOME/omh-field-corpora/replay-bench.  # field-guard: allow the default data root
+# XDG_DATA_HOME itself defaults to ~/.local/share.
+# data = "~/bench-data"
+# Where scratch hosts' homes live. Never inside the data root, nor on a path that names the corpora directory: the
+# runner's leak audit flags every tool call that names it, so a host there would flag them all.
+# Default: $XDG_STATE_HOME/omh-replay-bench/hosts. XDG_STATE_HOME itself defaults to ~/.local/state.
+# hosts = "~/bench-hosts"
+# Where each round's blinding assignment, which run each side of its bundles is, is kept. Never inside the data root or
+# the match root, nor holding either: a matcher pointed there could read it.
+# Default: $XDG_STATE_HOME/omh-replay-bench/keys.
+# keys = "~/bench-keys"
+# Where matchers work: headless Claude Code runs in the empty `cwd/`, and every matcher, by hand too, reads each item's
+# checkout at `checkouts/<set>/<key>`, which `bench match grade` and `bench match owed` make.
+# Default: $XDG_STATE_HOME/omh-replay-bench/match.
+# match = "~/bench-match"
+
+[host]
+# What every scratch host on this machine is built from, read by `bench host`.
+#
+# Required by `bench host up` and `bench host check`: a JSON file that each host's opencode.jsonc is built on, before OMH's plugin entry,
+# the arm's model pin and the arm's overlay. It holds at least the `providers` block your arms' models run on, copied
+# from your OpenCode config and pinned here, so an edit there cannot change a host built later. It may also pin the
+# default `model`, the `title` agent and `policies`. It cannot hold `plugin`.
+# base = "~/.config/omh-replay-bench/host-base.json"
+# The provider whose active API-key credential row a host copies from your OpenCode store when its arm pins no model.
+# An arm that pins `provider/model` takes that provider's row. Exactly one such row must exist; an OAuth row is never
+# taken.
+# credential = "example-gateway"
+# OMH's npm package name, which an arm on an OMH release needs.
+# omh_package = "@example-org/oh-my-hogwarts"
+# Where your OpenCode keeps the plugins it has fetched. A release is copied from it, because a host's own fetch has no
+# registry token. Default: $XDG_CACHE_HOME/opencode/npm.
+# omh_cache = "~/.cache/opencode/npm"
+# Your OpenCode store, read for that one row and never written. Default: $XDG_DATA_HOME/opencode/opencode.db.
+# store = "~/.local/share/opencode/opencode.db"
+# Programs on your PATH that each host's bin/ links, ahead of /usr/bin and /bin. gh, glab and opencode are refused.
+# Default: ["git", "rg", "uv", "python3"].
+# tools = ["git", "rg", "uv", "python3"]
+
+# Optional: variables each host's processes get, such as uv's caches shared with yours. HOME, PATH, TMPDIR, LANG,
+# XDG_* and OPENCODE_* are refused: the host sets them to its own homes.
+# [host.env]
+# UV_CACHE_DIR = "~/.cache/uv"
+
+[fields]
+# Required by `bench run`: the directories your field repos are checked out under, such as the workspace that holds
+# them. A brief's path into an item's field checkout (<root>/<repo>, or a worktree beside it, <root>/<repo>-<suffix>)
+# is pointed at the replay checkout; a brief that still names a root is refused, and a tool call that names one is a
+# leak. A hosts root under one of them is refused. Default: none.
+# roots = ["~/work/field-repos"]
+
+[prices]
+# Required by `bench run` for the model the role's agent is served with: its list price in dollars per million
+# tokens, by provider/model without a #variant. Reasoning tokens are priced as output. A run's spend and its budget
+# are reckoned in these, whatever the provider books.
+# "example-provider/example-model" = { input = 2.0, output = 10.0, cache_read = 0.2, cache_write = 2.0 }
+
+[providers]
+# Providers that book every call at $0 while a plan's allowance lasts. A step booked above $0 on one stops the run,
+# running items too: the allowance is spent, and every further step is billed. Default: none.
+# booked_zero = ["example-allowance-provider"]
+
+[guard]
+# Regular expressions (Python `re` syntax, matched case-insensitively) that `bench guard` and the field-guard pre-commit
+# hooks refuse in any staged file or commit message, beside the built-in home-path and corpora-directory rules. List
+# your internal repo, organization and host names here, so they never have to appear in the repo. Your login name
+# belongs here too: tools also write it encoded in paths, as `-Users-<name>-`, which the home-path rule cannot see.
+# `patterns = []` declares that you have none. Default: none.
+patterns = [
+  'example-field-repo',
+  '\bbuild-host\.example\.internal\b',
+]

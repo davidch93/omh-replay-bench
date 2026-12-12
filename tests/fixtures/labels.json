@@ -1,0 +1,51 @@
+{
+  "key": "widgets-12",
+  "labeler": "labeller-a",
+  "commits": [
+    {
+      "oid": "dddddddddddddddddddddddddddddddddddddddd",
+      "source": "maintainer",
+      "kind": "defect-fix",
+      "note": "Keeps a last line that is only whitespace.",
+      "themes": [
+        "parsing"
+      ]
+    }
+  ],
+  "defects": [
+    {
+      "id": "D1",
+      "statement": "parse() strips a last line that holds only whitespace.",
+      "where": [
+        "widgets/parse.py:41"
+      ],
+      "class": "behaviour",
+      "severity": "medium",
+      "detectable_from": "diff",
+      "origin": "introduced",
+      "fixed_by": [
+        "dddddddddddd"
+      ],
+      "evidence": "The fix replaces strip() with rstrip('\\n').",
+      "ambiguous": false,
+      "ambiguity": ""
+    },
+    {
+      "id": "D2",
+      "statement": "The PR body says every line is kept; a whitespace-only last line is not.",
+      "where": [
+        "PR body"
+      ],
+      "class": "false-claim",
+      "severity": "low",
+      "detectable_from": "runtime",
+      "origin": "introduced",
+      "fixed_by": [
+        "dddddddddddd"
+      ],
+      "evidence": "The fix makes the claim true.",
+      "ambiguous": true,
+      "ambiguity": "The claim may only mean non-empty lines."
+    }
+  ]
+}

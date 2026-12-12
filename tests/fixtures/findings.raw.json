@@ -1,0 +1,16 @@
+{
+  "raw": "I read parse.py and found nothing that drops a line.",
+  "cost_usd": 0.42,
+  "tokens_in": 51200,
+  "tokens_out": 3100,
+  "steps": 18,
+  "seconds": 240,
+  "session": "ses_run1",
+  "started": "2026-03-01T10:00:00Z",
+  "stderr": "",
+  "errors": [],
+  "exit": 0,
+  "leak_paths": [
+    "read: a path under a field root"
+  ]
+}

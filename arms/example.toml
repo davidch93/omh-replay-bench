@@ -1,0 +1,52 @@
+# An arm: one configuration to replay. This file documents every key an arm reads; `config.load_arm` refuses any other,
+# so a misspelt key fails instead of being skipped. Prices are not set here: they are facts about a provider, so they
+# belong once in the config.
+
+# The arm's name. It goes into directory names, so it holds only letters, digits, '.', '_' and '-'.
+name = "example-reviewer"
+# The role replayed: "reviewer" or "oracle".
+role = "reviewer"
+# What the role is told about the change. The reviewer's shapes:
+#   "briefed"         the quests' done claims, as the role is dispatched (a shipped or candidate arm);
+#   "blind"           the ask, and the issues as they stood when the quest began;
+#   "commit-message"  a fix commit's message as the account of the change.
+# The oracle's one shape:
+#   "recorded"        the brief its field quest sent it, as `bench sets oracle-briefs` imported it.
+brief = "briefed"
+
+[host]
+# The OpenCode CLI version the scratch host runs.
+opencode = "2.4.2"
+
+# Optional: a raw table merged last into the host's generated opencode.jsonc, table by table. Every value needs a JSON
+# form, so no TOML dates or times. It cannot hold `plugin`: OMH's entry comes from [omh].
+# [host.overlay]
+# share = "disabled"
+
+[omh]
+# Exactly one of:
+#   release = "<version>"  a published OMH, loaded from the OMH npm cache;
+#   bundle = "<path>"      a built dist/, such as a prompt candidate's branch build. A relative path is read from this
+#                          file's directory, and `~` is expanded. Compare a candidate with a bundle built from its
+#                          branch's base, not with a release.
+release = "4.9.0"
+
+# Optional: OMH's plugin options, passed as the host's plugin entry passes them, such as the field's tier models and
+# budgets. Give two arms you compare the same options.
+# [omh.options]
+# budgets = { ceilingUSD = 20 }
+
+# Optional: pin the role's model as provider/model, applied as the host's agents.<agent>.model, so only the model
+# moves. The host takes this provider's API key; with no pin, it takes the config's [host] credential's.
+# [model]
+# pin = "example-provider/example-model"
+
+[limits]
+# Required: each item's wall clock in seconds, and the run's spend at list price, from the config's [prices]. No new
+# item starts once the spend reaches the budget; the items already running finish. A run stopped by its budget resumes
+# under a raised one.
+timeout_s = 1800
+budget_usd = 40
+# Optional, default 1: items run at once. N independent attempts of an arm are N runs: bench run <arm> <run>-1, and
+# so on.
+jobs = 4

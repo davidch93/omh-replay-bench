@@ -1,0 +1,381 @@
+"""What the tests share beside their fixtures: synthetic kit builders, file writers, `bench` run in process, and the
+machine and round helpers of the `bench match` tests.
+
+`conftest.py` builds its fixtures from these. `pyproject.toml` puts this directory on the import path, so a test module
+imports this one by name.
+"""
+
+import contextlib
+import hashlib
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from replay_bench import cli
+
+FIXTURES = Path(__file__).parent / "fixtures"
+FAKE_OPENCODE = Path(__file__).parent / "fake_opencode.py"
+FAKE_CLAUDE = Path(__file__).parent / "fake_claude.py"
+RUNS = ("alpha-run", "beta-run")
+"""Run names no synthetic text holds by chance, so a scrub of them changes nothing else."""
+
+OPENCODE = "2.4.2"
+PROVIDER = "example-gateway"
+PIN = f"{PROVIDER}/model-large#high"
+PLANTED_KEY = "sk-planted-0123456789abcdef0123456789"
+"""The one key `bench host up` may take: the pinned provider's active API-key row's."""
+OTHER_KEYS = ("sk-inactive-0123456789abcdef", "sk-other-provider-0123456789abcdef")
+"""Keys of live rows a host never takes: an inactive row of the same provider, and another provider's active one."""
+
+CREDENTIAL_TABLE = """CREATE TABLE `credential` (
+  `id` text PRIMARY KEY, `integration_id` text, `label` text NOT NULL, `value` text NOT NULL,
+  `connector_id` text, `method_id` text, `active` integer, `time_created` integer NOT NULL,
+  `time_updated` integer NOT NULL
+)"""
+
+ARM = f"""\
+name = "example"
+role = "reviewer"
+brief = "briefed"
+
+[host]
+opencode = "{OPENCODE}"
+
+[omh]
+release = "4.9.0"
+
+[omh.options]
+budgets = {{ ceilingUSD = 20 }}
+
+[model]
+pin = "{PIN}"
+
+[limits]
+timeout_s = 60
+budget_usd = 1
+"""
+
+type Load = Callable[[str], dict[str, Any]]
+type Snapshot = dict[str, tuple[str, int]]
+
+# Git without the maintainer's own config, so a hook path or signing rule there cannot change what a test builds.
+GIT_ENV = {
+    "PATH": os.environ.get("PATH", os.defpath),
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+}
+
+AMBIGUOUS_HEAD = """\
+# Ambiguous defects: the maintainer's call
+
+| Item | Id | Class | Sev | Origin | Defect | Why ambiguous | Call |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Repo:
+    """A bare clone holding two commits, `base` and its child `head`."""
+
+    path: Path
+    base: str
+    head: str
+
+
+@dataclass(frozen=True, slots=True)
+class Kit:
+    """A `verifier-replay` kit that starts with only its bare clone. A test adds the items and runs it needs."""
+
+    path: Path
+    repo: Repo
+    document: Load
+
+    def defect(self, defect_id: str, **changes: object) -> dict[str, Any]:
+        """A labelled defect: by default unambiguous, introduced, and fixed by the maintainer, so strict."""
+        return self.document("labels.json")["defects"][0] | {"id": defect_id} | changes
+
+    def item(self, key: str, defects: list[dict[str, Any]], calls: Mapping[str, str] | None = None) -> None:
+        """Item `key`, labelled with `defects`, and the maintainer's `calls` on them by defect id."""
+        item = self.document("item.first-set.json") | {"key": key, "pre_review_head": self.repo.head}
+        item["fetch"]["base"] = self.repo.base
+        write_item(self.path / "items" / key, item, self.document("labels.json") | {"key": key, "defects": defects})
+        ambiguous = self.path / "ambiguous.md"
+        rows = ambiguous.read_text(encoding="utf-8") if ambiguous.exists() else AMBIGUOUS_HEAD
+        for defect_id, call in (calls or {}).items():
+            rows += f"| {key} | {defect_id} | behaviour | low | introduced | The defect. | Maybe. | {call} |\n"
+        ambiguous.write_text(rows, encoding="utf-8")
+
+    def reply(self, run: str, key: str, grades: Mapping[str, str], **recorded: object) -> None:
+        """Run `run`'s reply on `key`, and its grades: one finding cited by each defect `grades` hits or reaches in
+        part, and one more listed as an extra. `recorded` adds to or replaces fields of the findings file."""
+        reached = [defect_id for defect_id, grade in grades.items() if grade != "miss"]
+        findings = [_finding(f"F{number}") for number in range(1, len(reached) + 2)]
+        cited = dict(zip(reached, findings, strict=False))
+        match = {
+            "defects": [
+                {"id": defect_id, "verdict": grade, "findings": [cited[defect_id]["id"]] if defect_id in cited else []}
+                | {"note": ""}
+                for defect_id, grade in grades.items()
+            ],
+            "extra": [{"finding": findings[-1]["id"], "note": "", "assessment": "likely-real", "why": ""}],
+        }
+        write_run(self.path / "runs" / run, key, {"findings": findings, "cost_usd": 0.5, "steps": 10} | recorded, match)
+
+    def unscored(self, run: str, key: str, outcome: str) -> None:
+        """Run `run`'s item `key`, ended in `outcome` with nothing to grade."""
+        write_run(self.path / "runs" / run, key, {"outcome": outcome, "raw": "", "cost_usd": 0.25, "steps": 3}, None)
+
+
+def write_item(directory: Path, item: dict[str, Any], labels: dict[str, Any]) -> None:
+    """An item directory as both kits lay one out."""
+    write_json(directory / "item.json", item)
+    write_json(directory / "labels.json", labels)
+    (directory / "pre-review.diff").write_text("diff --git a/a.txt b/a.txt\n", encoding="utf-8")
+    (directory / "fixes").mkdir()
+    (directory / "fixes" / "dddddddddddd.patch").write_text("From dddd\n", encoding="utf-8")
+
+
+def write_run(directory: Path, key: str, findings: dict[str, Any], match: dict[str, Any] | None) -> None:
+    """One item of a kit's run: its findings, its grades where it has any, and the evidence a kit keeps beside them."""
+    write_json(directory / f"{key}.findings.json", findings)
+    (directory / f"{key}.events.jsonl").write_text('{"type": "step_finish"}\n', encoding="utf-8")
+    (directory / f"{key}.prompt.md").write_text("Review the change.\n", encoding="utf-8")
+    if match is not None:
+        write_json(directory / f"{key}.match.json", match)
+
+
+def _finding(finding_id: str) -> dict[str, Any]:
+    return {"id": finding_id, "statement": "A defect.", "where": ["a.txt:1"], "severity": "low"}
+
+
+def write_json(path: Path, value: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2), encoding="utf-8")
+
+
+def git(*args: str) -> str:
+    done = subprocess.run(["git", *args], env=GIT_ENV, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+def bench(*argv: str | Path) -> int:
+    return cli.main([str(arg) for arg in argv])
+
+
+def install_claude(directory: Path) -> None:
+    """Install `tests/fake_claude.py` as `claude` in `directory`, grading every defect `hit` until its
+    `fake-claude.json` plants otherwise. A test puts `directory` first on `PATH`."""
+    directory.mkdir(parents=True, exist_ok=True)
+    binary = directory / "claude"
+    binary.write_text(f"#!{sys.executable} -I\n" + FAKE_CLAUDE.read_text(encoding="utf-8"), encoding="utf-8")
+    binary.chmod(0o755)
+    write_json(directory / "fake-claude.json", {})
+
+
+def fakes(under: Path, command: str = "/bin/opencode-host ") -> list[int]:
+    """Every process running a host CLI of a home below `under`: its server, and any `run` client."""
+    listed = subprocess.run(["ps", "-ax", "-ww", "-o", "pid=,command="], capture_output=True, text=True, check=True)
+    rows = [line.strip().split(" ", 1) for line in listed.stdout.splitlines()]
+    return [int(pid) for pid, line in rows if f"{under}/" in line and command in line]
+
+
+def snapshot(root: Path) -> Snapshot:
+    """Every file under `root`, by path, with its sha256 and mtime."""
+    return {
+        str(path.relative_to(root)): (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def files_under(root: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def edit_json(path: Path, change: Callable[[Any], object]) -> None:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    change(value)
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+@dataclass(frozen=True, slots=True)
+class Machine:
+    """A maintainer's machine as the host commands see it, all under one temporary directory: a config, a live store
+    holding the planted key beside rows a host never takes, an OMH npm cache, a config base, an arm, and the fake CLI
+    staged where `bench host up` looks for version 2.4.2."""
+
+    root: Path
+    hosts: Path
+    live_store: Path
+    arm: Path
+
+    def home(self, name: str = "example") -> Path:
+        return self.hosts / name
+
+    def fake(self, **settings: object) -> None:
+        """Plant what the fake CLI serves, as `tests/fake_opencode.py` reads it."""
+        binary = self.hosts / ".cli" / OPENCODE / "node_modules" / "@opencode" / "cli-fake" / "bin" / "opencode"
+        write_json(binary.with_name("fake.json"), {"version": OPENCODE} | settings)
+
+    @property
+    def field_root(self) -> Path:
+        """The config's one field root: where the maintainer's field repos would be checked out."""
+        return self.root / "field"
+
+    def config(self, *, hosts_root: str | None = None, booked_zero: tuple[str, ...] = (), **host: object) -> None:
+        """Rewrite the config, with `hosts_root` in place of the machine's, the providers `booked_zero` books at $0,
+        and `host` replacing or adding `[host]` keys. The served model's list price is $1 a million tokens of each
+        kind."""
+        root = self.root
+        keys: dict[str, object] = {
+            "base": str(root / "base.json"),
+            "omh_package": "@example-org/oh-my-hogwarts",
+            "omh_cache": str(root / "npm"),
+            "store": str(self.live_store),
+            "tools": ["git"],
+        } | host
+        lines = [
+            "[roots]",
+            f"data = {json.dumps(str(root / 'data'))}",
+            f"hosts = {json.dumps(hosts_root or str(self.hosts))}",
+            "[guard]",
+            "patterns = []",
+            "[host]",
+            *(f"{key} = {json.dumps(value)}" for key, value in keys.items()),
+            "[host.env]",
+            f"BENCH_SHARED_CACHE = {json.dumps(str(root / 'shared-cache'))}",
+            "[fields]",
+            f"roots = [{json.dumps(str(self.field_root))}]",
+            "[prices]",
+            f'"{PIN.split("#")[0]}" = {{ input = 1, output = 1, cache_read = 1, cache_write = 1 }}',
+            "[providers]",
+            f"booked_zero = {json.dumps(list(booked_zero))}",
+        ]
+        path = root / "xdg-config" / "omh-replay-bench" / "config.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def make_machine(root: Path) -> Machine:
+    machine = Machine(
+        root=root, hosts=root / "state" / "hosts", live_store=root / "live" / "opencode.db", arm=root / "arm.toml"
+    )
+    machine.arm.write_text(ARM, encoding="utf-8")
+    write_json(root / "base.json", {"providers": {PROVIDER: {"name": "Example"}}, "model": f"{PROVIDER}/model-small"})
+    omh = root / "npm" / "@example-org" / "oh-my-hogwarts@4.9.0" / "1" / "node_modules" / "dist"
+    omh.mkdir(parents=True)
+    (omh / "index.js").write_text("export default {};\n", encoding="utf-8")
+    write_live_store(machine.live_store)
+    binary = machine.hosts / ".cli" / OPENCODE / "node_modules" / "@opencode" / "cli-fake" / "bin" / "opencode"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(f"#!{sys.executable} -I\n" + FAKE_OPENCODE.read_text(encoding="utf-8"), encoding="utf-8")
+    binary.chmod(0o755)
+    machine.fake()
+    machine.config()
+    return machine
+
+
+def write_live_store(path: Path) -> None:
+    """A store in the live service's shape, closed as a stopped service leaves it: in WAL mode, with no `-wal`."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [
+        ("cred_taken", PROVIDER, 1, {"type": "key", "key": PLANTED_KEY}),
+        ("cred_inactive", PROVIDER, 0, {"type": "key", "key": OTHER_KEYS[0]}),
+        ("cred_oauth", PROVIDER, 1, {"type": "oauth", "refresh": "r", "access": "a", "expires": 1}),
+        ("cred_other", "other-provider", 1, {"type": "key", "key": OTHER_KEYS[1]}),
+    ]
+    with contextlib.closing(sqlite3.connect(path)) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute(CREDENTIAL_TABLE)
+        connection.executemany(
+            "INSERT INTO credential VALUES (?, ?, ?, ?, NULL, NULL, ?, 1, 1)",
+            [(row_id, integration, row_id, json.dumps(value), active) for row_id, integration, active, value in rows],
+        )
+        connection.commit()
+
+
+def store_files(store: Path) -> dict[str, bytes]:
+    """A store's database, `-wal` and `-shm` files, by name, as they are on disk now."""
+    return {
+        path.name: path.read_bytes() for suffix in ("", "-wal", "-shm") if (path := Path(f"{store}{suffix}")).is_file()
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class Roots:
+    """A machine for `bench match`: its data, keys and match roots, all under the test's directory, and the fake
+    Claude Code first on `PATH`."""
+
+    data: Path
+    keys: Path
+    match: Path
+    fake: Path
+
+    def plant(self, **models: dict[str, Any]) -> None:
+        """What the fake does on each model, as `tests/fake_claude.py` reads it."""
+        write_json(self.fake / "fake-claude.json", models)
+
+    def calls(self) -> list[dict[str, Any]]:
+        log = self.fake / "fake-claude.jsonl"
+        if not log.is_file():
+            return []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    def round(self, round_id: str = "m") -> Path:
+        return self.data / "rounds" / round_id
+
+    def bundle(self, key: str, round_id: str = "m") -> dict[str, Any]:
+        return json.loads((self.round(round_id) / "bundles" / f"{key}.bundle.json").read_text(encoding="utf-8"))
+
+    def verdict(self, matcher: str, key: str, round_id: str = "m") -> Path:
+        return self.round(round_id) / "verdicts" / matcher / f"{key}.verdict.json"
+
+
+def imported(kit: Kit, runs: tuple[str, ...] = RUNS) -> None:
+    assert bench("sets", "import", "verifier-replay", kit.path, "first") == cli.Exit.OK
+    for run in runs:
+        assert bench("runs", "import", kit.path / "runs" / run, run, "--set", "first", "--round", "kit") == cli.Exit.OK
+
+
+def prep(*extra: str, round_id: str = "m") -> int:
+    return bench("match", "prep", round_id, "--runs", *RUNS, "--seed", "7", *extra)
+
+
+def grade(*extra: str, round_id: str = "m", model: str = "fake") -> int:
+    return bench("match", "grade", round_id, "--model", model, "--budget", "5", *extra)
+
+
+def by_hand(roots: Roots, matcher: str, key: str, grades: dict[str, str] | None = None, **change: object) -> None:
+    """Matcher `matcher`'s verdict on `key`, written as a person would: on every side, each defect graded as `grades`
+    says (hit by default), a hit or a partial citing the side's first finding, and every other finding an extra."""
+    bundle = roots.bundle(key)
+    sides = []
+    for side in bundle["sides"]:
+        ids = [finding["id"] for finding in side.get("findings") or []]
+        defects = []
+        for defect in bundle["defects"]:
+            verdict = (grades or {}).get(defect["id"], "hit") if ids else "miss"
+            cites = ids[:1] if verdict != "miss" else []
+            defects.append({"id": defect["id"], "verdict": verdict, "findings": cites, "note": "by hand"})
+        cited = {cite for entry in defects for cite in entry["findings"]}
+        extra = [{"finding": f, "note": "", "assessment": "likely-real", "why": ""} for f in ids if f not in cited]
+        sides.append({"side": side["side"], "defects": defects, "extra": extra} | change)
+    write_json(roots.verdict(matcher, key), {"sides": sides})
+
+
+def report(capsys: pytest.CaptureFixture[str], *argv: str, code: int = cli.Exit.OK) -> dict[str, Any]:
+    capsys.readouterr()
+    assert bench(*argv, "--json") == code
+    return json.loads(capsys.readouterr().out)

@@ -1,0 +1,483 @@
+"""`bench host`: a scratch host comes up holding exactly one credential row, serves what its arm asks for or says how
+it differs, and goes down leaving no byte of that row's key in any of its store's files. Run against the fake CLI in
+`tests/fake_opencode.py`, on a machine of the test's own (`conftest.machine`)."""
+
+import contextlib
+import json
+import os
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from replay_bench import cli, config
+from replay_bench.adapters import credential, proc
+from replay_bench.adapters import host as host_adapter
+
+from support import OTHER_KEYS, PLANTED_KEY, Machine, bench, snapshot, store_files, write_json
+
+GONE_WITHIN_S = 10.0
+
+
+@pytest.fixture
+def hosts(machine: Machine) -> Iterator[Machine]:
+    """`machine`, with every server a host of the test runs stopped at its end, recorded or not, under whichever hosts
+    root the test used: no fake server outlives a failing test."""
+    yield machine
+    for pid, _ in servers(machine.root):
+        proc.stop(pid, grace_s=GONE_WITHIN_S)
+
+
+def servers(under: Path) -> list[tuple[int, str]]:
+    """Every process running as a server the CLI of a host home below `under`, with its command line."""
+    listed = subprocess.run(["ps", "-ax", "-ww", "-o", "pid=,command="], capture_output=True, text=True, check=True)
+    running = [line.strip().split(" ", 1) for line in listed.stdout.splitlines()]
+    return [
+        (int(pid), command)
+        for pid, command in running
+        if f"{under}/" in command and "/bin/opencode-host serve" in command
+    ]
+
+
+def host_store(machine: Machine, name: str = "example") -> Path:
+    return machine.home(name) / "data" / "opencode" / "opencode.db"
+
+
+def holding_the_key(store: Path, key: str = PLANTED_KEY) -> list[str]:
+    return [name for name, content in store_files(store).items() if key.encode() in content]
+
+
+def test_up_check_down_runs_clean_and_leaves_no_byte_of_the_key(hosts: Machine) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert holding_the_key(host_store(hosts)) == ["opencode.db"]
+    assert (hosts.home() / "password").stat().st_mode & 0o777 == 0o600
+    assert bench("host", "check", "example") == cli.Exit.OK
+    assert bench("host", "down", "example") == cli.Exit.OK
+
+    assert store_files(host_store(hosts))  # the store is still there, for its sessions
+    assert holding_the_key(host_store(hosts)) == []
+    assert not (hosts.home() / "password").exists()
+
+
+def test_up_leaves_one_server_running_and_down_none(hosts: Machine) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert len(servers(hosts.home())) == 1  # the boot that made the store was stopped before the row went in
+
+    assert bench("host", "down", "example") == cli.Exit.OK
+    assert servers(hosts.home()) == []
+
+
+def test_up_refuses_a_host_whose_path_reaches_a_forge_cli(
+    hosts: Machine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    system = hosts.root / "system-bin"
+    system.mkdir()
+    (system / "gh").write_text("#!/bin/sh\n", encoding="utf-8")
+    (system / "gh").chmod(0o755)
+    monkeypatch.setattr(host_adapter, "SYSTEM_PATH", (str(system), *host_adapter.SYSTEM_PATH))
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert f"reaches gh at {system / 'gh'}" in caplog.text
+    assert holding_the_key(host_store(hosts)) == []
+
+
+def test_down_whose_vacuum_is_skipped_fails_naming_the_file_that_holds_the_key(
+    hosts: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    monkeypatch.setattr(credential, "vacuum", lambda _store: None)
+
+    assert bench("host", "down", "example") == cli.Exit.FOUND
+    assert holding_the_key(host_store(hosts)) == ["opencode.db"]
+    assert "the credential key is still in opencode.db" in capsys.readouterr().out
+
+
+def test_a_later_down_still_searches_for_the_key_once_the_rows_are_gone(
+    hosts: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    vacuum = credential.vacuum
+    monkeypatch.setattr(credential, "vacuum", lambda _store: None)
+    assert bench("host", "down", "example") == cli.Exit.FOUND
+
+    # The first down deleted the row: only the live store's copy of the key can show the second one what to look for.
+    assert bench("host", "down", "example") == cli.Exit.FOUND
+    capsys.readouterr()
+    monkeypatch.setattr(credential, "vacuum", vacuum)
+    assert bench("host", "down", "example") == cli.Exit.OK
+    assert holding_the_key(host_store(hosts)) == []
+    assert "0 credential rows deleted" in capsys.readouterr().out
+
+
+def test_up_takes_only_the_pinned_providers_one_active_api_key_row(hosts: Machine) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    with contextlib.closing(sqlite3.connect(host_store(hosts))) as connection:
+        assert connection.execute("SELECT id FROM credential").fetchall() == [("cred_taken",)]
+    assert [key for key in OTHER_KEYS if holding_the_key(host_store(hosts), key)] == []
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["service-stopped", "service-running"])
+def test_up_leaves_the_live_store_as_it_was(hosts: Machine, held: bool) -> None:
+    with contextlib.ExitStack() as stack:
+        if held:  # the live service holds its store open, so its -wal and -shm are there
+            writer = stack.enter_context(contextlib.closing(sqlite3.connect(hosts.live_store)))
+            writer.execute("UPDATE credential SET time_updated = 2 WHERE id = 'cred_other'")
+            writer.commit()
+        before = snapshot(hosts.live_store.parent)
+
+        assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+        after = snapshot(hosts.live_store.parent)
+        assert after.keys() == before.keys()
+        assert {name: after[name] for name in after if not name.endswith("-shm")} == {
+            name: before[name] for name in before if not name.endswith("-shm")
+        }
+
+
+@pytest.mark.parametrize(
+    ("rows", "reason"),
+    [
+        ("INSERT INTO credential VALUES ('cred_second', 'example-gateway', 'x', ?, NULL, NULL, 1, 1, 1)", "2 active"),
+        ("UPDATE credential SET active = 0 WHERE id = 'cred_taken' AND ? IS NOT NULL", "0 active"),
+    ],
+    ids=["two-rows", "no-row"],
+)
+def test_up_refuses_a_provider_without_exactly_one_active_api_key_row(
+    hosts: Machine, rows: str, reason: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with contextlib.closing(sqlite3.connect(hosts.live_store)) as connection:
+        connection.execute(rows, (json.dumps({"type": "key", "key": "sk-second-0123456789abcdef"}),))
+        connection.commit()
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert reason in caplog.text
+    assert not hosts.home().exists()
+
+
+@pytest.mark.parametrize("inside", ["data root", "corpora directory"])
+def test_up_refuses_a_hosts_root_where_every_path_would_trip_the_leak_audit(
+    hosts: Machine, inside: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = hosts.root / "data" / "hosts" if inside == "data root" else hosts.root / config.CORPORA / "hosts"
+    hosts.config(hosts_root=str(root))
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert f"is inside the {inside}" in caplog.text or f"names the {inside}" in caplog.text
+    assert not root.exists()
+
+
+def test_up_refuses_a_name_another_host_has_and_leaves_that_host_up(
+    hosts: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert "--purge, or --name another" in caplog.text
+    assert "kept for its log" not in caplog.text
+    assert bench("host", "check", "example") == cli.Exit.OK
+
+
+def test_a_failed_up_leaves_no_server_running_and_no_key_in_the_store(
+    hosts: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    hosts.fake(fail_boot=2)  # the second boot, after the row went in
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert "exited before it listened" in caplog.text
+    assert holding_the_key(host_store(hosts)) == []
+    record = json.loads((hosts.home() / "host.json").read_text(encoding="utf-8"))
+    assert ("server" in record, "credential" in record) == (False, False)
+
+
+def test_the_hosts_server_runs_on_its_own_homes_with_none_of_the_maintainers_variables(
+    hosts: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BENCH_PLANTED_SECRET", "x")
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    home = hosts.home()
+    seen = json.loads((home / "state" / "fake-env.json").read_text(encoding="utf-8"))
+    assert "BENCH_PLANTED_SECRET" not in seen
+    assert (seen["HOME"], seen["XDG_DATA_HOME"], seen["PATH"]) == (
+        str(home),
+        str(home / "data"),
+        f"{home / 'bin'}:/usr/bin:/bin",
+    )
+    assert seen["BENCH_SHARED_CACHE"] == str(hosts.root / "shared-cache")
+    assert sorted(entry.name for entry in (home / "bin").iterdir()) == ["git", "opencode-host"]
+
+
+def test_the_hosts_config_is_the_base_then_omhs_entry_then_the_pin(hosts: Machine) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    written = json.loads((hosts.home() / "config" / "opencode" / "opencode.jsonc").read_text(encoding="utf-8"))
+    assert written == {
+        "$schema": "https://opencode.ai/config.json",
+        "providers": {"example-gateway": {"name": "Example"}},
+        "model": "example-gateway/model-small",
+        "plugin": [["@example-org/oh-my-hogwarts@4.9.0", {"budgets": {"ceilingUSD": 20}}]],
+        "agents": {"reviewer": {"model": "example-gateway/model-large#high"}},
+    }
+    staged = hosts.home() / "cache" / "opencode" / "npm" / "@example-org" / "oh-my-hogwarts@4.9.0"
+    assert (staged / "1" / "node_modules" / "dist" / "index.js").is_file()
+
+
+@pytest.mark.parametrize(
+    ("planted", "rule"),
+    [
+        ({"model": "example-gateway/model-small"}, "model-differs"),
+        ({"omh": "missing"}, "omh-missing"),
+        ({"omh": "failed"}, "omh-failed"),
+    ],
+    ids=["model", "no-omh", "omh-failed"],
+)
+def test_check_fails_naming_how_the_host_differs_from_its_arm(
+    hosts: Machine, planted: dict[str, str], rule: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hosts.fake(**planted)
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    capsys.readouterr()
+
+    assert bench("host", "check", "example") == cli.Exit.FOUND
+    assert f": {rule}: " in capsys.readouterr().out
+
+
+def test_check_against_another_arm_names_what_differs(hosts: Machine, capsys: pytest.CaptureFixture[str]) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    other = hosts.root / "other.toml"
+    other.write_text(
+        hosts.arm.read_text(encoding="utf-8").replace('release = "4.9.0"', 'release = "4.8.0"'), encoding="utf-8"
+    )
+    capsys.readouterr()
+
+    assert bench("host", "check", "example", "--arm", other) == cli.Exit.FOUND
+    assert "omh-differs: serves release 4.9.0, arm OMH 4.8.0" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("edited", ["options", "overlay", "base"])
+def test_check_fails_once_the_arm_or_the_base_would_build_another_config(
+    hosts: Machine, edited: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    # None of these reaches what the host serves: only the config the host was built with shows them.
+    arm = hosts.arm.read_text(encoding="utf-8")
+    if edited == "options":
+        hosts.arm.write_text(arm.replace("ceilingUSD = 20", "ceilingUSD = 5"), encoding="utf-8")
+    elif edited == "overlay":
+        hosts.arm.write_text(arm + '\n[host.overlay]\nshare = "disabled"\n', encoding="utf-8")
+    else:
+        base = json.loads((hosts.root / "base.json").read_text(encoding="utf-8"))
+        write_json(hosts.root / "base.json", base | {"share": "disabled"})
+    capsys.readouterr()
+
+    assert bench("host", "check", "example") == cli.Exit.FOUND
+    assert ": config-differs: " in capsys.readouterr().out
+
+
+def test_check_against_an_arm_that_differs_only_in_its_name_and_limits_passes(hosts: Machine) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    pilot = hosts.root / "pilot.toml"
+    arm = hosts.arm.read_text(encoding="utf-8")
+    pilot.write_text(arm.replace('name = "example"', 'name = "pilot"').replace("budget_usd = 1", "budget_usd = 2"))
+
+    assert bench("host", "check", "example", "--arm", pilot) == cli.Exit.OK
+
+
+def test_check_waits_for_a_host_that_loads_its_plugins_on_first_request(hosts: Machine) -> None:
+    hosts.fake(lazy=4)
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    assert bench("host", "check", "example") == cli.Exit.OK
+
+
+def test_check_prints_the_served_agents_model_and_its_system_prompts_hash(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    capsys.readouterr()
+
+    assert bench("host", "check", "example") == cli.Exit.OK
+    out = capsys.readouterr().out
+    assert "agent reviewer: example-gateway/model-large#high, steps 50, system sha256 " in out
+    assert "OMH package 4.9.0: active" in out
+
+
+def test_a_bundle_host_serves_its_copy_and_check_fails_once_the_arms_bundle_changes(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dist = hosts.root / "build" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "index.js").write_text("export default {};\n", encoding="utf-8")
+    hosts.arm.write_text(
+        hosts.arm.read_text(encoding="utf-8").replace('release = "4.9.0"', f"bundle = {json.dumps(str(dist))}"),
+        encoding="utf-8",
+    )
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert bench("host", "check", "example") == cli.Exit.OK
+    assert (hosts.home() / "omh" / "dist" / "index.js").is_file()
+
+    (dist / "index.js").write_text("export default { rebuilt: true };\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert bench("host", "check", "example") == cli.Exit.FOUND
+    assert "omh-differs: serves bundle " in capsys.readouterr().out
+
+
+def test_check_on_a_host_that_is_down_fails(hosts: Machine) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert bench("host", "down", "example") == cli.Exit.OK
+
+    assert bench("host", "check", "example") == cli.Exit.FOUND
+
+
+def test_down_stops_the_whole_process_group_of_the_server(hosts: Machine) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    pid = json.loads((hosts.home() / "host.json").read_text(encoding="utf-8"))["server"]["pid"]
+
+    assert bench("host", "down", "example") == cli.Exit.OK
+    with pytest.raises(ProcessLookupError):
+        os.killpg(pid, 0)
+
+
+def test_down_refuses_to_stop_a_process_that_is_not_the_hosts_server(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert bench("host", "down", "example") == cli.Exit.OK
+    stranger = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], start_new_session=True)
+    try:
+        record_file = hosts.home() / "host.json"
+        record = json.loads(record_file.read_text(encoding="utf-8"))
+        write_json(record_file, record | {"server": {"url": "http://127.0.0.1:9", "pid": stranger.pid}})
+
+        assert bench("host", "down", "example", "--purge") == cli.Exit.REFUSED
+        assert stranger.poll() is None
+        assert hosts.home().is_dir()  # not purged: the refusal is the maintainer's to read
+        assert "not this host's server: left running" in capsys.readouterr().out
+    finally:
+        stranger.kill()
+        stranger.wait()
+
+
+def test_down_purge_removes_the_home(hosts: Machine) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    assert bench("host", "down", "example", "--purge") == cli.Exit.OK
+    assert not hosts.home().exists()
+
+
+def test_down_purge_removes_a_home_whose_store_holds_the_key_outside_its_rows(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    # A copy no delete of credential rows reaches, so no later down without --purge could ever remove it.
+    with contextlib.closing(sqlite3.connect(host_store(hosts))) as connection:
+        connection.execute("CREATE TABLE copied (value text)")
+        connection.execute("INSERT INTO copied VALUES (?)", (PLANTED_KEY,))
+        connection.commit()
+    capsys.readouterr()
+
+    assert bench("host", "down", "example", "--purge") == cli.Exit.FOUND
+    assert not hosts.home().exists()
+    assert "the credential key was still in opencode.db: removed with the home" in capsys.readouterr().out
+
+
+def test_down_refuses_a_name_that_reaches_outside_the_hosts_root(hosts: Machine) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert bench("host", "down", "example") == cli.Exit.OK
+    outside = hosts.root / "outside"
+    outside.mkdir()
+    shutil.copy(hosts.home() / "host.json", outside / "host.json")
+
+    assert bench("host", "down", "../../outside", "--purge") == cli.Exit.USAGE
+    assert outside.is_dir()
+
+
+def test_a_host_whose_store_has_no_credential_table_is_refused_and_still_goes_down_clean(
+    hosts: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    hosts.fake(credential_table=False)
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert "store credentials differently" in caplog.text
+    assert "cleaning up failed too" not in caplog.text
+    assert bench("host", "down", "example", "--purge") == cli.Exit.OK
+    assert not hosts.home().exists()
+
+
+def test_list_shows_each_hosts_state_and_whether_it_holds_a_credential_row(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert bench("host", "up", hosts.arm, "--name", "second") == cli.Exit.OK
+    assert bench("host", "down", "second") == cli.Exit.OK
+    capsys.readouterr()
+
+    assert bench("host", "list") == cli.Exit.OK
+    assert capsys.readouterr().out.splitlines() == [
+        "example: up, OpenCode 2.4.2, OMH 4.9.0, 1 credential row",
+        "second: down, OpenCode 2.4.2, OMH 4.9.0, 0 credential rows",
+    ]
+
+
+def test_a_host_whose_server_died_lists_as_stopped_and_goes_down_clean(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    pid = json.loads((hosts.home() / "host.json").read_text(encoding="utf-8"))["server"]["pid"]
+    os.killpg(pid, signal.SIGKILL)
+    deadline = time.monotonic() + GONE_WITHIN_S
+    while bench_state(capsys) != "stopped" and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    assert bench("host", "down", "example") == cli.Exit.OK
+    assert holding_the_key(host_store(hosts)) == []
+
+
+def bench_state(capsys: pytest.CaptureFixture[str]) -> str:
+    capsys.readouterr()
+    bench("host", "list")
+    return capsys.readouterr().out.split(",")[0].split(": ")[-1]
+
+
+def test_up_stages_the_cli_from_npm_when_its_version_is_not_staged(
+    hosts: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staged = hosts.hosts / ".cli" / "2.4.2"
+    package = hosts.root / "cli-fake"
+    (staged / "node_modules" / "@opencode" / "cli-fake").rename(package)
+    shutil.rmtree(staged)
+    # Installs the fake CLI into its working directory, where `npm install` puts a package.
+    install(hosts, monkeypatch, f"shutil.copytree({str(package)!r}, 'node_modules/@opencode/cli-fake')")
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert (staged / "package.json").is_file()
+    assert [path.name for path in (hosts.hosts / ".cli").iterdir()] == ["2.4.2"]
+
+
+def test_a_failed_npm_install_leaves_no_staged_cli(
+    hosts: Machine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    shutil.rmtree(hosts.hosts / ".cli" / "2.4.2")
+    install(hosts, monkeypatch, "sys.exit('npm: planted failure')")
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert "planted failure" in caplog.text
+    assert list((hosts.hosts / ".cli").iterdir()) == []
+    assert holding_the_key(host_store(hosts)) == []
+
+
+def install(machine: Machine, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    """Put a fake `npm` first on the maintainer's PATH, running `body` as its whole work."""
+    npm = machine.root / "npm-bin" / "npm"
+    npm.parent.mkdir()
+    npm.write_text(f"#!{sys.executable} -I\nimport shutil, sys\n{body}\n", encoding="utf-8")
+    npm.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{npm.parent}:{os.environ['PATH']}")
