@@ -1,0 +1,40 @@
+# Install once per clone: `uv run pre-commit install` sets up both hook types below. Every hook runs the locked tools
+# through uv, so a hook and `uv run <tool>` give the same verdict. field-guard runs first and gets every staged file,
+# binaries and symlinks included; field-guard-message reads the commit message.
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+repos:
+  - repo: local
+    hooks:
+      - id: field-guard
+        name: field-guard
+        entry: uv run --locked bench guard
+        language: system
+        # pre-commit's default `types: [file]` drops symlinks, whose stored target path can name a home directory.
+        types: []
+        types_or: [file, symlink]
+      - id: field-guard-message
+        name: field-guard (commit message)
+        entry: uv run --locked bench guard --commit-msg
+        language: system
+        stages: [commit-msg]
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check
+        language: system
+        pass_filenames: false
+      - id: ruff-format
+        name: ruff format --check
+        entry: uv run --locked ruff format --check
+        language: system
+        pass_filenames: false
+      - id: pyrefly
+        name: pyrefly check
+        entry: uv run --locked pyrefly check
+        language: system
+        pass_filenames: false
+      - id: pytest
+        name: pytest
+        entry: uv run --locked pytest -q
+        language: system
+        pass_filenames: false

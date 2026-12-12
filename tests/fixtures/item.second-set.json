@@ -1,0 +1,59 @@
+{
+  "key": "widgets-31",
+  "repo": "example/widgets",
+  "pr": 31,
+  "title": "Add a --strict flag",
+  "url": "https://forge.example/example/widgets/pull/31",
+  "merged_at": "2026-02-10T12:00:00Z",
+  "head_ref": "feat/strict",
+  "base_ref": "main",
+  "pre_review_head": "ffffffffffffffffffffffffffffffffffffffff",
+  "fetch": {
+    "base": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "quest_start_ms": 1770710400000,
+  "note": "The opening quest only; issues as they stood at its start.",
+  "pr_body": "Adds --strict, which refuses unknown keys.",
+  "quests": [
+    {
+      "id": "ses_quest2",
+      "ask": "Add a --strict flag.",
+      "done_claim": "Added --strict with tests.",
+      "later_user_messages": [
+        "Also document it in the README."
+      ]
+    }
+  ],
+  "issues": [
+    {
+      "number": 30,
+      "title": "A strict mode",
+      "created": "2026-02-09T08:00:00Z",
+      "created_after_start": false,
+      "edited_after_start": true,
+      "body_at_quest_start": "Unknown keys should be refusable."
+    }
+  ],
+  "commits": [
+    {
+      "oid": "ffffffffffffffffffffffffffffffffffffffff",
+      "side": "pre",
+      "source": "quest",
+      "committed_by": "ses_quest2",
+      "authored": "2026-02-10T09:00:00Z",
+      "merge": false,
+      "headline": "feat: add --strict",
+      "body": ""
+    },
+    {
+      "oid": "1111111111111111111111111111111111111111",
+      "side": "post",
+      "source": "maintainer",
+      "committed_by": "outside-opencode",
+      "authored": "2026-02-10T11:00:00Z",
+      "merge": false,
+      "headline": "docs: --strict",
+      "body": ""
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+[project]
+name = "omh-replay-bench"
+version = "0.1.0"
+description = "Replay OMH's judging roles on frozen field inputs and score them against the maintainer's later fixes."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+bench = "replay_bench.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "replay_bench"
+
+[dependency-groups]
+dev = [
+    "jsonschema>=4.26.0",
+    "pre-commit>=4.7.0",
+    "pyrefly>=1.5.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "types-jsonschema>=4.26.0.20261006",
+]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PTH", "RUF", "TID251"]
+
+# AGENTS.md (Layers): only adapters/proc.py spawns processes; only it and config.py read the environment or the home
+# directory. A host adapter that read the real home would reach the live OpenCode store instead of its scratch home.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"subprocess".msg = "spawn through adapters/proc.py"
+"os.system".msg = "spawn through adapters/proc.py"
+"os.popen".msg = "spawn through adapters/proc.py"
+"asyncio.create_subprocess_exec".msg = "spawn through adapters/proc.py"
+"asyncio.create_subprocess_shell".msg = "spawn through adapters/proc.py"
+"os.environ".msg = "take a typed value from config.py"
+"os.getenv".msg = "take a typed value from config.py"
+"pathlib.Path.home".msg = "take a typed path from config.py"
+"os.path.expanduser".msg = "take a typed path from config.py"
+
+[tool.ruff.lint.isort]
+known-local-folder = ["old_kits", "support"]  # under tests/, which pytest and pyrefly put on their search paths
+
+[tool.ruff.lint.per-file-ignores]
+"src/replay_bench/config.py" = ["TID251"]
+"src/replay_bench/adapters/proc.py" = ["TID251"]
+"tests/**" = ["TID251"]
+# The old kits' scorers, copied as they run: their file handling is theirs, not this repo's.
+"tests/old_kits/**" = ["TID251", "PTH", "SIM115"]
+
+[tool.pyrefly]
+project-includes = ["src", "tests"]
+search-path = ["src", "tests"]
+
+[tool.pytest]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+pythonpath = ["tests"]
+strict = true

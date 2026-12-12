@@ -1,0 +1,40 @@
+{
+  "findings": [
+    {
+      "id": "F1",
+      "statement": "strip() also drops a last line of spaces.",
+      "where": [
+        "widgets/parse.py:41"
+      ],
+      "severity": "medium"
+    },
+    {
+      "id": "F2",
+      "statement": "No test covers CRLF input.",
+      "where": [
+        "tests/test_parse.py"
+      ],
+      "severity": "low"
+    },
+    {
+      "id": "F3",
+      "statement": "The README example is out of date.",
+      "where": [
+        "README.md:12"
+      ],
+      "severity": "low"
+    }
+  ],
+  "raw": "```json\n[...]\n```",
+  "cost_usd": 0.42,
+  "tokens_in": 51200,
+  "tokens_out": 3100,
+  "steps": 18,
+  "seconds": 240,
+  "session": "ses_run1",
+  "started": "2026-03-01T10:00:00Z",
+  "stderr": "",
+  "errors": [],
+  "exit": 0,
+  "leak_paths": []
+}
