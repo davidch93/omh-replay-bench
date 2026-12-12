@@ -37,6 +37,11 @@ jobs:
       - name: Install the locked dev tools
         run: uv sync --locked
 
+      # Every host's PATH ends in /usr/bin, where the runner image installs gh, and `bench host up` refuses a host whose
+      # PATH reaches a forge CLI (OFF_PATH in domain/host.py). This job never calls gh, so take it off the runner.
+      - name: Remove the runner's gh
+        run: sudo apt-get remove --yes gh
+
       # `pre-commit run` runs only pre-commit-stage hooks, so the commit-msg guard needs no skip of its own.
       - name: Run the hooks except field-guard
         run: uv run --locked pre-commit run --all-files --color=always
