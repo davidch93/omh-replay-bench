@@ -318,4 +318,5 @@ uv run ruff format --check
 uv run pyrefly check
 ```
 
-Or run every hook over the whole tree with `uv run pre-commit run --all-files`.
+Or run every hook over the whole tree with `uv run pre-commit run --all-files`. CI runs the same hooks on every pull
+request, except field-guard, which needs your config and so runs only on your machine.
