@@ -588,7 +588,6 @@ def _quest(obj: _Object) -> Quest:
     return Quest(
         id=obj.string("id", nonempty=True),
         ask=obj.string("ask"),
-        done_claim=obj.string("done_claim"),
         model=obj.opt_string("model"),
         later_user_messages=obj.opt_strings("later_user_messages") or (),
     )

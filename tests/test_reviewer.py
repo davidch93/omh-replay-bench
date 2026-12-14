@@ -61,19 +61,9 @@ def item(document: Load) -> dict[str, Any]:
     item = document("item.first-set.json")
     quest = item["quests"][0]
     quest["ask"] += f" See {FIELD}/widgets/parse.py."
-    quest["done_claim"] += f" Changed {FIELD}/widgets/parse.py and {item['directory']}/tests/test_parse.py."
     item["issues"][0]["body_at_quest_start"] += f" Seen in {FIELD}/README.md."
     item["issues"].append(item["issues"][0] | {"number": 8, "title": "CRLF", "body_at_quest_start": "Also CRLF."})
     return item
-
-
-def test_the_briefed_brief_reports_the_done_claim_with_its_paths_at_the_checkout(item: dict[str, Any]) -> None:
-    assert render(item, "briefed") == (
-        f"{PREFACE}Adversarial read of a completed change. {FIRST} Read-only: change nothing.\n\n"
-        "## The change, as the session that made it reports it\n\n"
-        f"parse() now keeps the last line; tests added. Changed {CHECKOUT}/widgets/parse.py and "
-        f"{CHECKOUT}/tests/test_parse.py.\n"
-    )
 
 
 @pytest.mark.parametrize("synced", [True, False], ids=["synced", "unsynced"])
@@ -86,33 +76,25 @@ def test_the_blind_brief_gives_the_ask_and_each_issue_as_it_stood(item: dict[str
     )
 
 
-def test_a_brief_on_two_quests_gives_each_ones_report_and_ask(item: dict[str, Any]) -> None:
-    second = item["quests"][0] | {"id": "ses_quest2", "done_claim": f"Then fixed CRLF in {FIELD}/widgets/parse.py."}
-    item["quests"].append(second)
-
-    assert render(item, "briefed") == (
-        f"{PREFACE}Adversarial read of a completed change. {FIRST} Read-only: change nothing.\n\n"
-        "## The change, as the session that made it reports it\n\n"
-        "### Report 1\n\n"
-        f"parse() now keeps the last line; tests added. Changed {CHECKOUT}/widgets/parse.py and "
-        f"{CHECKOUT}/tests/test_parse.py.\n\n"
-        "### Report 2\n\n"
-        f"Then fixed CRLF in {CHECKOUT}/widgets/parse.py.\n"
+def test_a_brief_on_two_quests_gives_each_ones_ask(item: dict[str, Any]) -> None:
+    item["quests"].append(
+        item["quests"][0] | {"id": "ses_quest2", "ask": f"Then fix CRLF in {FIELD}/widgets/parse.py."}
     )
+
     assert render(item, "blind") == (
-        f"{PREFACE}Adversarial read of a change. {FIRST} Change no tracked file.\n\n"
-        f"## What the user asked for\n\n{ASK}\n\n---\n\n{ASK}\n\n{ISSUES}"
+        f"{PREFACE}Adversarial read of a change. {FIRST} Change no tracked file.\n\n## What the user asked for\n\n"
+        f"{ASK}\n\n---\n\nThen fix CRLF in {CHECKOUT}/widgets/parse.py.\n\n{ISSUES}"
     )
 
 
 def test_a_path_into_a_worktree_of_the_field_checkout_points_at_the_checkout(document: Load) -> None:
     item = document("item.second-set.json")
-    item["quests"][0]["done_claim"] += f" Changed {FIELD}-fix-crlf/widgets/parse.py and {FIELD}/README.md."
+    item["quests"][0]["ask"] += f" Start from {FIELD}-fix-crlf/widgets/parse.py and {FIELD}/README.md."
 
-    assert render(item, "briefed") == (
-        f"{PREFACE}Adversarial read of a completed change. {SECOND} Read-only: change nothing.\n\n"
-        "## The change, as the session that made it reports it\n\n"
-        f"Added --strict with tests. Changed {CHECKOUT}/widgets/parse.py and {CHECKOUT}/README.md.\n"
+    assert render(item, "blind") == (
+        f"{PREFACE}Adversarial read of a change. {SECOND} Change no tracked file.\n\n## What the user asked for\n\n"
+        f"Add a --strict flag. Start from {CHECKOUT}/widgets/parse.py and {CHECKOUT}/README.md.\n\n"
+        "## Issue #30 as it stood when the work began: A strict mode\n\nUnknown keys should be refusable.\n"
     )
 
 

@@ -388,7 +388,7 @@ def test_a_run_running_in_another_process_is_refused_and_starts_nothing(up: Mach
 def test_a_brief_that_would_name_another_field_repo_stops_the_run_before_any_item(up: Machine, kit: Kit) -> None:
     item = kit.path / "items" / "widgets-2" / "item.json"
     doc = json.loads(item.read_text(encoding="utf-8"))
-    doc["quests"][0]["done_claim"] += f" See {up.field_root}/other-repo/a.py."
+    doc["quests"][0]["ask"] += f" See {up.field_root}/other-repo/a.py."
     item.write_text(json.dumps(doc), encoding="utf-8")
     seed_set(kit, "second")
 

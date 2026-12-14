@@ -16,7 +16,7 @@ FACTS = RunFacts(
     arm="/arms/shipped.toml",
     arm_sha256="a" * 64,
     role="reviewer",
-    brief="briefed",
+    brief="blind",
     host="shipped",
     opencode="2.4.2",
     omh=OmhRelease(version="4.9.0"),

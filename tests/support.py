@@ -60,7 +60,7 @@ CREDENTIAL_TABLE = """CREATE TABLE `credential` (
 ARM = f"""\
 name = "example"
 role = "reviewer"
-brief = "briefed"
+brief = "blind"
 
 [host]
 opencode = "{OPENCODE}"
@@ -105,7 +105,7 @@ SEED_FACTS = RunFacts(
     arm="/arms/example.toml",
     arm_sha256="a" * 64,
     role="reviewer",
-    brief="briefed",
+    brief="blind",
     host="example",
     opencode=OPENCODE,
     omh=OmhRelease(version="4.9.0"),

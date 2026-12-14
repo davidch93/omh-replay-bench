@@ -7,10 +7,9 @@ name = "example-reviewer"
 # The role replayed: "reviewer".
 role = "reviewer"
 # What the role is told about the change. The reviewer's shapes:
-#   "briefed"         the quests' done claims, as the role is dispatched (a shipped or candidate arm);
 #   "blind"           the ask, and the issues as they stood when the quest began;
 #   "commit-message"  a fix commit's message as the account of the change.
-brief = "briefed"
+brief = "blind"
 
 [host]
 # The OpenCode CLI version the scratch host runs.

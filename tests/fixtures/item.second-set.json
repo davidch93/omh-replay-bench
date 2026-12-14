@@ -18,7 +18,6 @@
     {
       "id": "ses_quest2",
       "ask": "Add a --strict flag.",
-      "done_claim": "Added --strict with tests.",
       "later_user_messages": [
         "Also document it in the README."
       ]
