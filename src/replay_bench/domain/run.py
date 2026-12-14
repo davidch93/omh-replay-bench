@@ -21,7 +21,6 @@ from replay_bench.domain.model import (
     OmhRelease,
     Outcome,
     Price,
-    Ruling,
     RunFacts,
     RunManifest,
     ServedAgent,
@@ -108,16 +107,12 @@ def item_findings(
     findings: tuple[Finding, ...] | None,
     price: Price,
     seconds: float,
-    *,
-    ruling: Ruling | None = None,
 ) -> Findings:
-    """The record of an item whose role ran: its findings and its ruling where it ended `ok`, and what its stream
-    took."""
+    """The record of an item whose role ran: its findings where it ended `ok`, and what its stream took."""
     usage = so_far.usage
     return Findings(
         outcome=outcome,
         findings=findings if outcome == "ok" else None,
-        ruling=ruling if outcome == "ok" else None,
         raw=so_far.reply,
         cost_usd=usage.booked_usd,
         list_cost_usd=list_cost(usage, price),

@@ -17,7 +17,6 @@ from replay_bench.domain.model import (
     ASSESSMENTS,
     DEFECT_CLASSES,
     OUTCOMES,
-    RULINGS,
     SCORED_OUTCOMES,
     SEVERITIES,
     Assessment,
@@ -30,7 +29,6 @@ from replay_bench.domain.model import (
     Match,
     Outcome,
     Policy,
-    Ruling,
     Severity,
 )
 from replay_bench.domain.policy import BUCKETS, LENIENT, STRICT, Bucket, bucket
@@ -112,9 +110,6 @@ class Score:
     lenient: Recall
     empty: tuple[str, ...]
     """The `ok` items whose reply listed no finding."""
-    rulings: Mapping[Ruling, tuple[str, ...]]
-    """The keys of the items given each ruling, every ruling in `RULINGS` order; empty where no item records one, as
-    for a role that rules on nothing."""
     extras: Mapping[Assessment, int]
     """The extras by assessment, every assessment in `ASSESSMENTS` order."""
     cost: Cost
@@ -212,8 +207,6 @@ def score(items: Sequence[ItemScore], step_bound: int | None) -> Score:
     defects = [defect for item in scored for defect in item.defects]
     outcomes = {outcome: tuple(item.key for item in items if item.findings.outcome == outcome) for outcome in OUTCOMES}
     assessed = Counter(extra.assessment for item in scored for extra in item.extras)
-    ruled = [item for item in items if item.findings.ruling is not None]
-    rulings = {ruling: tuple(item.key for item in ruled if item.findings.ruling == ruling) for ruling in RULINGS}
     return Score(
         items=len(items),
         outcomes={outcome: keys for outcome, keys in outcomes.items() if keys},
@@ -222,7 +215,6 @@ def score(items: Sequence[ItemScore], step_bound: int | None) -> Score:
         strict=_recall(scored, STRICT),
         lenient=_recall(scored, LENIENT),
         empty=tuple(item.key for item in scored if item.findings.findings == ()),
-        rulings=rulings if ruled else {},
         extras={assessment: assessed[assessment] for assessment in ASSESSMENTS},
         cost=_cost(items),
         steps=tuple(sorted(item.findings.steps for item in items if item.findings.steps is not None)),

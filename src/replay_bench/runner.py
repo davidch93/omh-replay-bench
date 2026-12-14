@@ -46,10 +46,6 @@ class Planned:
     """The set's bare clone of the item's repo."""
     checkout: Path
     files: store.ItemFiles
-    recorded: str | None = None
-    """The brief the item's field quest sent the role, for an arm briefed with it."""
-    not_run: str | None = None
-    """Why the item cannot run, where it cannot: it ends `not-run` with this as its detail, before it starts."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -178,8 +174,6 @@ def _signals(state: _State) -> Generator[None]:
 def _item(state: _State, planned: Planned) -> Ran:
     """Run one item, turning any failure into its outcome: a failure on one item never stops the others."""
     key = planned.item.key
-    if planned.not_run is not None:
-        return Ran(key=key, findings=Findings(outcome="not-run", findings=None), detail=planned.not_run)
     if (refusal := state.admit()) is not None:
         return Ran(key=key, findings=Findings(outcome="not-run", findings=None), detail=refusal)
     try:
@@ -203,7 +197,6 @@ def _attempt(state: _State, planned: Planned) -> Ran:
         roots=plan.roots,
         temp_dirs=plan.temp_dirs,
         refused=plan.refused,
-        recorded=planned.recorded,
     )
     planned.files.prompt.write_text(brief, encoding="utf-8")
     if state.stopping():
@@ -288,11 +281,10 @@ def _ended(state: _State, key: str, stream: _Stream, streamed: proc.Streamed, se
     exited = streamed.ending == "exited"
     findings = plan.role.parse(tally.reply) if exited else None
     outcome = rules.outcome_of(streamed.ending, streamed.returncode, tally, findings)
-    ruling = plan.role.ruling(tally.reply) if exited else None
-    record = rules.item_findings(outcome, tally, findings, plan.price, seconds, ruling=ruling)
+    record = rules.item_findings(outcome, tally, findings, plan.price, seconds)
     match outcome:
         case "ok":
-            detail = f"{len(record.findings or ())} findings" + (f", ruled {record.ruling}" if record.ruling else "")
+            detail = f"{len(record.findings or ())} findings"
         case "unparsed":
             detail = "its reply holds no JSON in its role's shape"
         case "contaminated":

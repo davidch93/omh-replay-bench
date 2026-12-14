@@ -202,7 +202,6 @@ CLOSED_SETS = {
     "commit side": ("item.first-set.json", ["commits", 0, "side"], "middle", "commits[0].side"),
     "finding severity": ("findings.json", ["findings", 0, "severity"], "urgent", "findings[0].severity"),
     "outcome": ("findings.json", ["outcome"], "crashed", "outcome"),
-    "ruling": ("findings.json", ["ruling"], "passed", "ruling"),
     "grade": ("match.json", ["defects", 0, "verdict"], "maybe", "defects[0].verdict"),
     "assessment": ("match.json", ["extra", 0, "assessment"], "real", "extra[0].assessment"),
 }
@@ -309,13 +308,6 @@ def test_an_outcome_that_contradicts_the_files_form_is_refused(document: Load, n
         parse.parse_findings(document(name) | {"outcome": outcome}, PATH)
 
     assert refused.value.field == "outcome"
-
-
-def test_a_ruling_on_an_item_that_did_not_end_ok_is_refused(document: Load) -> None:
-    with pytest.raises(parse.FormatError) as refused:
-        parse.parse_findings(document("findings.raw.json") | {"ruling": "satisfied"}, PATH)
-
-    assert refused.value.field == "ruling"
 
 
 @pytest.mark.parametrize("name", DOCUMENTS)
@@ -428,51 +420,6 @@ def test_an_unusable_suite_is_refused_naming_the_field(value: dict[str, Any], na
         parse.parse_suite(value, PATH)
 
     assert str(refused.value).startswith(f"{PATH}: {names}")
-
-
-BRIEFS = {
-    "searched": ["a" * 64, "b" * 64],
-    "briefs": [
-        {"key": "widgets-1", "quest": "ses_q1", "dispatch": "ses_o1", "called_ms": 200, "store_sha256": "b" * 64}
-    ],
-    "no_dispatch": ["widgets-2"],
-}
-
-
-def test_a_briefs_record_parses() -> None:
-    assert parse.parse_briefs(BRIEFS, PATH) == model.BriefsRecord(
-        searched=("a" * 64, "b" * 64),
-        briefs=(
-            model.BriefSource(key="widgets-1", quest="ses_q1", dispatch="ses_o1", called_ms=200, store_sha256="b" * 64),
-        ),
-        no_dispatch=("widgets-2",),
-    )
-
-
-@pytest.mark.parametrize(
-    ("change", "names"),
-    [
-        ({"no_dispatch": ["widgets-1"]}, "no_dispatch[0]: 'widgets-1' has a brief"),
-        ({"no_dispatch": ["widgets-2", "widgets-2"]}, "no_dispatch[1]: 'widgets-2' is defined twice"),
-        ({"searched": ["A" * 64]}, f"searched[0]: '{'A' * 64}' is not a sha256"),
-        ({"briefs": [BRIEFS["briefs"][0] | {"store": "x"}]}, "briefs[0].store: unknown key"),
-        ({"stores": []}, "stores: unknown key"),
-    ],
-    ids=["both", "twice", "sha256", "brief-key", "key"],
-)
-def test_an_unusable_briefs_record_is_refused_naming_the_field(change: dict[str, Any], names: str) -> None:
-    with pytest.raises(parse.FormatError) as refused:
-        parse.parse_briefs(BRIEFS | change, PATH)
-
-    assert str(refused.value).startswith(f"{PATH}: {names}")
-
-
-def test_a_dispatch_whose_brief_is_not_text_is_refused_naming_the_field() -> None:
-    sent = {"agent": "oracle", "prompt": None}
-    dispatch = {"type": "tool", "name": "subagent", "state": {"input": sent, "metadata": {"sessionID": "ses_o1"}}}
-
-    with pytest.raises(parse.FormatError, match=r"content\[0\]\.state\.input\.prompt: must be a string"):
-        parse.parse_dispatches({"content": [dispatch | {"time": {"created": 1}}]}, PATH)
 
 
 def test_a_recorded_list_cost_parses_beside_the_booked_one(document: Load) -> None:

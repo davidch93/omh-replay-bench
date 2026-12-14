@@ -7,7 +7,7 @@ config asks for, and answers `POST /api/session/<id>/interrupt`. It also answers
 the events `--format json` streams.
 
 `fake.json` beside the real file sets its version, and may plant a host that differs, read again on every request:
-- `model`: the model each role's agent, the reviewer and the oracle, is served with, whatever the config pins;
+- `model`: the model the role's agent, the reviewer, is served with, whatever the config pins;
 - `system`: each role's agent's system prompt;
 - `omh`: `missing` serves no OMH, `failed` serves it failed;
 - `lazy`: how many first requests answer with empty lists, as a host that has not loaded the directory yet does;
@@ -201,7 +201,6 @@ def _agents(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, 
     return [
         {"id": "build", "model": None, "steps": None},  # 2.4.2 serves its own agents with no system key
         role("reviewer", "tier/frontier", 50),
-        role("oracle", "tier/standard", 100),
     ]
 
 

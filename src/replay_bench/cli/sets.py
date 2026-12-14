@@ -1,4 +1,4 @@
-"""`bench sets`: import, list and check the answer keys, and import the briefs a set's field quests sent the oracle."""
+"""`bench sets`: import, list and check the answer keys."""
 
 import argparse
 import logging
@@ -7,9 +7,9 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from replay_bench.adapters import fieldstore, git, legacy, proc, store
-from replay_bench.cli.common import Commands, Exit, Found, data_root, load_config, problem_lines, refuse
-from replay_bench.domain import briefs, policy
+from replay_bench.adapters import git, legacy, proc, store
+from replay_bench.cli.common import Commands, Exit, Found, data_root, problem_lines
+from replay_bench.domain import policy
 from replay_bench.domain.checks import Problem
 from replay_bench.domain.model import COMMIT_SOURCES, DEFECT_CLASSES, DETECTABLE_FROM, ORIGINS, SEVERITIES, Defect
 from replay_bench.domain.parse import FormatError
@@ -18,9 +18,6 @@ log = logging.getLogger(__name__)
 
 type Counted = tuple[Defect, policy.Bucket, bool]
 """One labelled defect, the bucket its set's policy puts it in, and whether the maintainer called it."""
-
-ORACLE = "oracle"
-"""The one role whose briefs the field recorded: OMH's agent of that name, and its directory under `briefs/`."""
 
 CENSUS_FIELDS: tuple[tuple[str, tuple[str, ...], Callable[[Defect], str]], ...] = (
     ("class", DEFECT_CLASSES, lambda defect: defect.class_),
@@ -31,7 +28,7 @@ CENSUS_FIELDS: tuple[tuple[str, tuple[str, ...], Callable[[Defect], str]], ...] 
 
 
 def add(commands: Commands) -> None:
-    sets = commands.add_parser("sets", help="the answer keys: import, list and check them, and import their briefs")
+    sets = commands.add_parser("sets", help="the answer keys: import, list and check them")
     sets_commands = sets.add_subparsers(title="commands", metavar="<command>", required=True)
 
     imports = sets_commands.add_parser(
@@ -57,29 +54,6 @@ def add(commands: Commands) -> None:
     check.add_argument("sets", nargs="*", metavar="set", help="a set to check; several are also checked together")
     check.add_argument("--suite", help="check every set of this suite, and the suite itself")
     check.set_defaults(handler=_sets_check)
-
-    oracle = sets_commands.add_parser(
-        "oracle-briefs",
-        help="import the brief each item's field quest first sent the oracle",
-        description="Search dated field snapshot stores, each an sqlite3 .backup of an OpenCode 2 store, opened "
-        "immutable and never written, for each item's earliest oracle dispatch under any of its quests. Write its "
-        "brief, verbatim, as briefs/oracle/<set>/<key>.md under the data root, beside briefs.json, which records "
-        "where each came from and lists the items with none. Exit 1 when a quest is in no store, or two stores hold "
-        "one dispatch with different briefs. Importing the same briefs again writes nothing; different ones are "
-        "refused (exit 3).",
-    )
-    oracle.add_argument("set_id", metavar="set", help="the set whose items' briefs to import")
-    oracle.add_argument(
-        "--store",
-        dest="stores",
-        type=Path,
-        nargs="+",
-        action="extend",
-        required=True,
-        metavar="path",
-        help="a snapshot's opencode.db; give every dated snapshot, so each quest is found",
-    )
-    oracle.set_defaults(handler=_sets_oracle_briefs)
 
 
 def _sets_import(args: argparse.Namespace) -> int:
@@ -159,50 +133,6 @@ def _sets_check(args: argparse.Namespace) -> int:
         print("\n".join(_census(f"{title}: {len(selection.readings)} sets", items, counted)))
     print("\n".join(problem_lines(found)) if found else "problems: none")
     return Exit.FOUND if found else Exit.OK
-
-
-def _sets_oracle_briefs(args: argparse.Namespace) -> int:
-    if (loaded := load_config()) is None:
-        return Exit.USAGE
-    stores: list[Path] = [path.absolute() for path in args.stores]
-    if missing := [str(path) for path in stores if not path.is_file()]:
-        log.error("sets oracle-briefs: not a file: %s", ", ".join(missing))
-        return Exit.USAGE
-    live = loaded.host.live_store
-    if live.is_file() and any(path.samefile(live) for path in stores):
-        log.error("sets oracle-briefs: %s is the live OpenCode store: give the dated snapshots of it", live)
-        return Exit.REFUSED
-    try:
-        reading = store.read_set(loaded.data_root, args.set_id)
-    except store.StoreError as error:
-        log.error("sets oracle-briefs: %s", error)
-        return Exit.USAGE
-    if reading.problems:
-        found = [(reading.id, problem) for problem in reading.problems]
-        return refuse(found, f"set {reading.id} has unreadable files: bench sets check {reading.id}")
-    items = [entry.item for entry in reading.entries]
-    try:
-        searched = [fieldstore.search(path, {quest.id for item in items for quest in item.quests}) for path in stores]
-        picked = briefs.pick(items, searched, ORACLE)
-        if picked.problems:
-            found = [(reading.id, problem) for problem in picked.problems]
-            return refuse(found, f"set {reading.id}: no brief is imported")
-        outcome = store.import_briefs(loaded.data_root, ORACLE, reading.id, picked.record, picked.texts)
-    except (fieldstore.NotASnapshot, store.BriefsExist) as error:
-        log.error("sets oracle-briefs: %s", error)
-        return Exit.REFUSED
-    except store.StoreError as error:
-        log.error("sets oracle-briefs: %s", error)
-        return Exit.USAGE
-    except (fieldstore.FieldStoreError, FormatError, OSError) as error:
-        log.error("sets oracle-briefs: %s", error)
-        return Exit.FOUND
-    record = picked.record
-    counts = f"{len(record.briefs)} briefs, {len(record.no_dispatch)} items with none"
-    print(f"{outcome} {ORACLE} briefs of set {reading.id}: {counts}")
-    if record.no_dispatch:
-        print(f"no dispatch: {', '.join(record.no_dispatch)}")
-    return Exit.OK
 
 
 def _commit_problems(reading: store.SetReading) -> list[Problem]:

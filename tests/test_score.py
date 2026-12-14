@@ -300,37 +300,6 @@ def test_a_list_cost_recorded_on_some_items_says_how_many(
     assert cost.endswith("; list $1.25 on the 1 of 2 items that record it")
 
 
-def test_a_runs_rulings_are_listed_by_ruling_where_its_items_record_them(
-    kit: Kit, data_root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    rulings = {"widgets-1": "refuted", "widgets-2": "satisfied", "widgets-3": "unchecked", "widgets-4": "satisfied"}
-    for key, ruling in rulings.items():
-        kit.item(key, [kit.defect("D1")])
-        kit.reply("oracle", key, {"D1": "hit" if ruling == "refuted" else "miss"}, ruling=ruling)
-    imported(kit, ("oracle", "1"))
-
-    printed = lines(capsys, "score", "oracle")
-    scored = report(capsys, "score", "oracle")["sets"][0]["score"]
-
-    assert "  rulings: satisfied 2 (widgets-2, widgets-4); refuted 1 (widgets-1); unchecked 1 (widgets-3)" in printed
-    assert scored["rulings"] == {
-        "satisfied": ["widgets-2", "widgets-4"],
-        "refuted": ["widgets-1"],
-        "unchecked": ["widgets-3"],
-    }
-
-
-def test_a_run_whose_items_record_no_ruling_prints_no_rulings(
-    kit: Kit, data_root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    kit.item("widgets-1", [kit.defect("D1")])
-    kit.reply("gpt", "widgets-1", {"D1": "hit"})
-    imported(kit, ("gpt", "6"))
-
-    assert [line for line in lines(capsys, "score", "gpt") if "rulings" in line] == []
-    assert "rulings" not in report(capsys, "score", "gpt")["sets"][0]["score"]
-
-
 def test_a_run_on_two_sets_is_scored_on_each_and_pooled(
     kit: Kit, second_kit: Path, data_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

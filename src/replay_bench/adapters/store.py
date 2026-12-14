@@ -9,11 +9,6 @@ A set is a directory, `sets/<set>/`, whose name is the set's id:
 
 A suite is a file, `suites/<suite>.toml`, whose `sets` lists set ids in order.
 
-A role's recorded briefs for a set live apart from it, under `briefs/<role>/<set>/`, since a set's content hash covers
-every file in its directory: each brief as `<key>.md`, exactly as the field quest sent it, and `briefs.json`, where
-each came from and which items have none. `bench sets oracle-briefs` writes them, nothing writes over them, and
-`bench run` reads them for an arm briefed with them.
-
 A run is a directory, `runs/<run>/`: its `manifest.json`, and each item's `<key>.findings.json`, with its
 `<key>.events.jsonl` and `<key>.prompt.md` where the run kept them. An imported run keeps its kit's `meta.json` too,
 which nothing reads; a run `bench run` made keeps its `run.log`. That run is written item by item: its manifest before
@@ -41,7 +36,7 @@ A round's `calibrations/<calibration>/` holds what `bench match draw` drew from 
 `calls.toml`, the person's calls, which `bench match draw` writes with no grade called and nothing overwrites. No
 other command reads `calibrations/`.
 
-A set, a set's briefs, an imported run and a run's grades in a round are each written whole or not at all: an import
+A set, an imported run and a run's grades in a round are each written whole or not at all: an import
 builds one in a staging directory beside its place, named with a leading dot, and renames it in. A name with a leading
 dot is never an id. A file `bench run` writes is written whole the same way, beside its place.
 """
@@ -66,7 +61,6 @@ from replay_bench.domain.model import (
     Applied,
     Assignment,
     Attempt,
-    BriefsRecord,
     Bundle,
     Calibration,
     Calls,
@@ -102,7 +96,6 @@ from replay_bench.domain.parse import (
     parse_adjudication,
     parse_assignment,
     parse_attempt,
-    parse_briefs,
     parse_bundle,
     parse_calibration,
     parse_calls,
@@ -151,9 +144,6 @@ GRADE_LOCK = ".grade.lock"
 CALIBRATIONS = "calibrations"
 CALIBRATION_FILE = "calibration.json"
 SHEET_FILE = "sheet.md"
-BRIEFS = "briefs"
-BRIEFS_FILE = "briefs.json"
-BRIEF_SUFFIX = ".md"
 
 SET_HEADER = "# Written by `bench sets import`. [policy] is the maintainer's to edit; the rest records the import."
 CALLS_HEADER = """\
@@ -180,10 +170,6 @@ class StoreError(Exception):
 
 class SetExists(Exception):
     """An import onto a set that holds other content than its source would give. The set is left as it is."""
-
-
-class BriefsExist(Exception):
-    """An import onto a set's briefs that hold other briefs than the import would write. They are left as they are."""
 
 
 class RunExists(Exception):
@@ -519,66 +505,6 @@ def import_set(data_root: Path, set_id: str, plan: SetPlan, today: date) -> Impo
     )
     _write_whole(target, plan.copies, {CALLS_FILE: calls, SET_FILE: _render_set_info(info).encode()})
     return Imported("created", content_hash(target, info.policy))
-
-
-def briefs_path(data_root: Path, role: str, set_id: str) -> Path:
-    """Where `role`'s recorded briefs for set `set_id` live. Raises `StoreError` for a role or id that is not a name."""
-    return data_root / BRIEFS / _name(role, "role") / _name(set_id, "set")
-
-
-def import_briefs(
-    data_root: Path, role: str, set_id: str, record: BriefsRecord, texts: Mapping[str, str]
-) -> Literal["created", "unchanged"]:
-    """Write each of `texts` as `<key>.md` and `record` as `briefs.json`, for `role` on set `set_id`; or write nothing
-    when the briefs there are these, byte for byte, and the same items have none. Which stores they were read from is
-    not compared: the record there says where they first came from.
-
-    Raises:
-        BriefsExist: an item's brief there differs, or it has one where the import has none, or none where it has one.
-        StoreError: the place holds something that is not a set's briefs, or a name cannot be one.
-        FormatError: the `briefs.json` there is unreadable.
-        OSError: the briefs cannot be written. Nothing is left in their place.
-    """
-    target = briefs_path(data_root, role, set_id)
-    files = {f"{key}{BRIEF_SUFFIX}": text.encode() for key, text in texts.items()}
-    if not target.exists():
-        _write_whole(target, (), {**files, BRIEFS_FILE: _render_json(_briefs_json(record))})
-        return "created"
-    if not (target / BRIEFS_FILE).is_file():
-        raise StoreError(f"{target} exists and holds no {BRIEFS_FILE}")
-    held = parse_briefs(load_json(target / BRIEFS_FILE), target / BRIEFS_FILE)
-    held_files = {path.name: path.read_bytes() for path in target.glob(f"*{BRIEF_SUFFIX}")}
-    differ = {
-        name.removesuffix(BRIEF_SUFFIX)
-        for name in files.keys() | held_files.keys()
-        if files.get(name) != held_files.get(name)
-    }
-    differ |= set(held.no_dispatch) ^ set(record.no_dispatch)
-    if differ:
-        raise BriefsExist(
-            f"{target} holds other briefs than the stores give now, for {', '.join(sorted(differ, key=_natural))}. "
-            "They are left as they are."
-        )
-    return "unchanged"
-
-
-def read_briefs(data_root: Path, role: str, set_id: str) -> dict[str, str | None]:
-    """`role`'s recorded briefs for set `set_id`, by item key: each brief's text as the quest sent it, line endings
-    included, or None for an item none of whose quests started the role in any store searched. An item `briefs.json`
-    does not list is left out.
-
-    Raises:
-        StoreError: none were imported for the set, or a name cannot be one.
-        FormatError: `briefs.json`, or a brief it lists, is missing or unreadable.
-    """
-    directory = briefs_path(data_root, role, set_id)
-    if not (directory / BRIEFS_FILE).is_file():
-        raise StoreError(f"no {role} briefs were imported for set {set_id}: {directory} holds no {BRIEFS_FILE}")
-    record = parse_briefs(load_json(directory / BRIEFS_FILE), directory / BRIEFS_FILE)
-    briefs: dict[str, str | None] = dict.fromkeys(record.no_dispatch)
-    for source in record.briefs:
-        briefs[source.key] = _text(directory / f"{source.key}{BRIEF_SUFFIX}", newline="")
-    return briefs
 
 
 def run_path(data_root: Path, run_id: str) -> Path:
@@ -1311,7 +1237,6 @@ def _findings_json(findings: Findings, diagnostics: Mapping[str, JsonValue]) -> 
             for found in findings.findings
         ]
     value |= {
-        "ruling": findings.ruling,
         "raw": findings.raw,
         "cost_usd": findings.cost_usd,
         "list_cost_usd": findings.list_cost_usd,
@@ -1322,23 +1247,6 @@ def _findings_json(findings: Findings, diagnostics: Mapping[str, JsonValue]) -> 
         "leak_paths": list(findings.leak_paths),
     }
     return {key: held for key, held in value.items() if held is not None} | dict(diagnostics)
-
-
-def _briefs_json(record: BriefsRecord) -> dict[str, object]:
-    return {
-        "searched": list(record.searched),
-        "briefs": [
-            {
-                "key": brief.key,
-                "quest": brief.quest,
-                "dispatch": brief.dispatch,
-                "called_ms": brief.called_ms,
-                "store_sha256": brief.store_sha256,
-            }
-            for brief in record.briefs
-        ],
-        "no_dispatch": list(record.no_dispatch),
-    }
 
 
 def _import_json(imported: KitImport) -> dict[str, str]:

@@ -10,7 +10,7 @@ from replay_bench.domain import fieldpaths, parse
 
 from support import Load
 
-CHECKOUT = PurePath("/hosts/oracle/work/r1/widgets-12")
+CHECKOUT = PurePath("/hosts/reviewer/work/r1/widgets-12")
 ROOT = PurePath("/srv/field/workspace")
 FIELD = f"{ROOT}/widgets"
 """The item's field checkout under the one field root. The fixture's own `directory` is elsewhere."""
