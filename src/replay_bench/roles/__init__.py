@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import PurePath
 from typing import Protocol
 
-from replay_bench.domain.model import BriefShape, Finding, Item, Ruling
+from replay_bench.domain.model import BriefShape, Finding, Item
 
 
 class RoleModule(Protocol):
@@ -28,15 +28,10 @@ class RoleModule(Protocol):
         roots: Sequence[PurePath],
         temp_dirs: Sequence[PurePath],
         refused: Sequence[str],
-        recorded: str | None,
     ) -> str:
-        """The brief for `item`. `recorded` is the brief its field quest sent the role, where one was recorded."""
+        """The brief for `item`."""
         ...
 
     def parse(self, reply: str) -> tuple[Finding, ...] | None:
         """The findings in `reply`; None for a reply that holds none in the role's shape, which is scored raw."""
-        ...
-
-    def ruling(self, reply: str) -> Ruling | None:
-        """The ruling `reply` gives, for a role that rules on its brief's criteria; None otherwise."""
         ...

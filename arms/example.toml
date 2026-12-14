@@ -4,14 +4,12 @@
 
 # The arm's name. It goes into directory names, so it holds only letters, digits, '.', '_' and '-'.
 name = "example-reviewer"
-# The role replayed: "reviewer" or "oracle".
+# The role replayed: "reviewer".
 role = "reviewer"
 # What the role is told about the change. The reviewer's shapes:
 #   "briefed"         the quests' done claims, as the role is dispatched (a shipped or candidate arm);
 #   "blind"           the ask, and the issues as they stood when the quest began;
 #   "commit-message"  a fix commit's message as the account of the change.
-# The oracle's one shape:
-#   "recorded"        the brief its field quest sent it, as `bench sets oracle-briefs` imported it.
 brief = "briefed"
 
 [host]

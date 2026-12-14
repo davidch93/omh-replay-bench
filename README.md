@@ -1,7 +1,7 @@
 # omh-replay-bench
 
 Replays OMH's judging roles on frozen field inputs and scores what they find against the maintainer's own later fixes.
-It replays the `reviewer` and the `oracle`. It replaces three forked replay kits with one tool, in which every step is
+It replays the `reviewer`. It replaces three forked replay kits with one tool, in which every step is
 one command: host up, run, match, score, compare, host down.
 
 The method:
@@ -134,22 +134,6 @@ uv run bench sets check first second                         # or: --suite <suit
 `bench sets check` parses every file, checks that each item's commits are in its bare clone, and prints the defect
 counts under each set's own policy: strict, lenient, and the bucket each defect falls in.
 
-The oracle is replayed on the brief its field quest sent it, which only the field host's store holds.
-`bench sets oracle-briefs` imports each item's earliest one, under any of its quests, from the dated snapshots of that
-store:
-
-```sh
-uv run bench sets oracle-briefs first --store <snapshots>/<date>/opencode.db …   # every dated snapshot
-```
-
-- **Where.** Under `briefs/oracle/<set>/` in the data root, never in the set, whose content hash covers every file
-  there: each brief as `<key>.md`, exactly as the quest sent it, and `briefs.json`, the quest, the session the call
-  started, the call's time and the store's sha256 for each, and the items with none.
-- **The stores.** Each is opened immutable and never written. One whose `-wal` holds writes is refused, and so is the
-  live store your config names.
-- **Checks.** It fails when a quest is in none of the stores given, or two stores hold one dispatch with different
-  briefs. Importing the same briefs again writes nothing; different ones are refused (exit 3).
-
 ## Running an arm
 
 `bench run` runs an arm's role on each item of the sets it names, on the arm's host, and keeps each item's brief, events
@@ -176,12 +160,6 @@ uv run bench run <data>/arms/shipped.toml gpt-2                             # th
   any temp directory (`/tmp`, `/var/tmp` or macOS's per-user `/var/folders/…/T`, each also under `/private`), which
   the rewrite leaves only when the run's `TMPDIR` is not the field host's: run it under that one. Any other path, such
   as a scratch directory, is sent as written.
-- **An oracle arm** (`role = "oracle"`, `brief = "recorded"`) briefs each item with its recorded brief, as
-  `bench sets oracle-briefs` imported it, its paths pointed at the replay checkout the same way. An item whose quests
-  never dispatched the oracle ends `not-run`, and the run's first line counts them; a set whose briefs were never
-  imported stops the run. The oracle's verdict ends its reply, and a reply in which OMH's own reader would find none,
-  such as one cut short or one that goes on past its verdict, ends `unparsed`. A refutation is the item's one finding,
-  and each `ok` item's findings file keeps the ruling, `satisfied`, `refuted` or `unchecked`.
 - **Each item ends in one outcome:** `ok` or `unparsed` (scored), or `contaminated`, `timeout`, `infra`, `aborted` or
   `not-run`. Running the run again runs only the items that did not end scored, `--force` all of them. It refuses
   (exit 3) when the host no longer serves what the run began on, or when this tool would now brief an item the run
@@ -291,7 +269,7 @@ key and the findings. A regrade joins its base run only when its findings are th
 
 - strict and lenient recall, both while they differ, by class and by severity;
 - the buckets no score counts;
-- empty and unparsed replies, the items given each ruling where a role rules, and the extras by assessment;
+- empty and unparsed replies, and the extras by assessment;
 - cost, steps and the step bound;
 - the items that ended in an outcome that is not scored, which every recall leaves out.
 

@@ -1,8 +1,8 @@
 """The typed values every module past the parsers works with: items, labels, findings, matches, bundles, verdicts,
-arms, the sets and suites that hold items, the briefs a field quest recorded and where each came from, the records of
-runs, of the rounds that grade them and of their grades, the scratch hosts arms run on with what each one serves, the
-events a run's role streams, and what a headless matcher session returns. `domain/parse.py` builds them from the files
-and the streams; nothing else constructs one from raw data.
+arms, the sets and suites that hold items, the records of runs, of the rounds that grade them and of their grades, the
+scratch hosts arms run on with what each one serves, the events a run's role streams, and what a headless matcher
+session returns. `domain/parse.py` builds them from the files and the streams; nothing else constructs one from raw
+data.
 
 Each closed set is a `Literal` alias, with a tuple of its values beside it for the parsers and the reports.
 """
@@ -40,13 +40,10 @@ type Outcome = Literal["ok", "unparsed", "contaminated", "timeout", "infra", "ab
 """How one item of a run ended. Only `ok` (findings parsed) and `unparsed` (matched against the raw reply) are
 scored. `contaminated`: a reply that would have been scored, from a role that reached its item's own field repo, which
 holds the fix the item is keyed on."""
-type Ruling = Literal["satisfied", "refuted", "unchecked"]
-"""A role's verdict on the criteria its brief carries, where it rules one: the oracle's `satisfied` true, false or
-"unchecked"."""
-type Role = Literal["reviewer", "oracle"]
-type BriefShape = Literal["briefed", "blind", "commit-message", "recorded"]
+type Role = Literal["reviewer"]
+type BriefShape = Literal["briefed", "blind", "commit-message"]
 """What a role is told about the change. The reviewer's: the quests' done claims, the ask and issues alone, or a fix
-commit's message. The oracle's: the brief its field quest sent it."""
+commit's message."""
 type AttemptOutcome = Literal["accepted", "rejected", "failed"]
 """How one headless matcher session on one bundle ended: its verdict kept, its verdict refused by the checks, or no
 verdict at all."""
@@ -65,16 +62,15 @@ GRADES: tuple[Grade, ...] = get_args(Grade.__value__)
 ASSESSMENTS: tuple[Assessment, ...] = get_args(Assessment.__value__)
 OUTCOMES: tuple[Outcome, ...] = get_args(Outcome.__value__)
 SCORED_OUTCOMES: tuple[Outcome, ...] = ("ok", "unparsed")
-RULINGS: tuple[Ruling, ...] = get_args(Ruling.__value__)
 ROLES: tuple[Role, ...] = get_args(Role.__value__)
 BRIEF_SHAPES: tuple[BriefShape, ...] = get_args(BriefShape.__value__)
 ATTEMPT_OUTCOMES: tuple[AttemptOutcome, ...] = get_args(AttemptOutcome.__value__)
 SETTLED_BY: tuple[SettledBy, ...] = get_args(SettledBy.__value__)
 
-ROLE_AGENTS: Mapping[Role, str] = MappingProxyType({"reviewer": "reviewer", "oracle": "oracle"})
+ROLE_AGENTS: Mapping[Role, str] = MappingProxyType({"reviewer": "reviewer"})
 """The host agent each role runs as: the agent a model pin applies to, and the one `bench host check` reads."""
 ROLE_SHAPES: Mapping[Role, tuple[BriefShape, ...]] = MappingProxyType(
-    {"reviewer": ("briefed", "blind", "commit-message"), "oracle": ("recorded",)}
+    {"reviewer": ("briefed", "blind", "commit-message")}
 )
 """The brief shapes each role can be given: an arm names one of its role's."""
 
@@ -224,42 +220,6 @@ class Suite:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Dispatch:
-    """A `subagent` call in a field host's store that started a session: the brief it sent, to which agent, and when."""
-
-    agent: str
-    session: str
-    """The session the call started."""
-    called_ms: int
-    """When the call was made, from the call's own `time.created`, in Unix milliseconds."""
-    prompt: str
-    """The brief exactly as the caller wrote it. The started session's first message adds the host's preamble."""
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class BriefSource:
-    """Where an item's recorded brief came from: the quest session whose call sent it, the session the call started,
-    the call's time, and the sha256 of the store it was read from."""
-
-    key: str
-    quest: str
-    dispatch: str
-    called_ms: int
-    store_sha256: str
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class BriefsRecord:
-    """A role's `briefs.json` beside a set's recorded briefs. An item of the set is either under `briefs`, with its
-    brief in `<key>.md`, or in `no_dispatch`: none of its quests started the role's agent in any store searched."""
-
-    searched: tuple[str, ...]
-    """The sha256 of every store searched, in the order given."""
-    briefs: tuple[BriefSource, ...]
-    no_dispatch: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
 class Finding:
     """One defect a role reported. `severity` is the role's own, absent where its reply gave none."""
 
@@ -287,9 +247,6 @@ class Findings:
     seconds: float | None = None
     leak_paths: tuple[str, ...] = ()
     """Tool-call inputs or outputs that named a field root or the corpora directory."""
-    ruling: Ruling | None = None
-    """An `ok` item's ruling, where its role rules one. A pass and an `unchecked` both hold no finding, so only this
-    tells them apart."""
 
     def __post_init__(self) -> None:
         # The parser refuses a file that breaks this rule, naming the field. It is held here too because the runner

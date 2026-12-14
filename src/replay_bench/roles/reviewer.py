@@ -12,7 +12,6 @@ from collections.abc import Callable, Sequence
 from pathlib import PurePath
 
 from replay_bench.domain import fieldpaths
-from replay_bench.domain.briefs import SUBAGENT_PREFACE
 from replay_bench.domain.model import SEVERITIES, BriefShape, Finding, Item
 
 RUN_LINE = (
@@ -22,6 +21,8 @@ RUN_LINE = (
 """What a `blind` brief adds for a checkout whose environment was synced."""
 TRAILER = "Co-Authored-By:"
 """A trailer the commit-message shape drops: it names a tool, not the change."""
+SUBAGENT_PREFACE = "You are a subagent spawned by another session.\n"
+"""How the host opens a brief to a dispatched subagent: the started session's first message is this, then the brief."""
 JSON_BLOCK = re.compile(r"```json\s*(\[.*?\])\s*```", re.S)
 """A fenced JSON list in the reply: the reviewer's findings, the last such block counting."""
 
@@ -39,11 +40,10 @@ def render(
     roots: Sequence[PurePath],
     temp_dirs: Sequence[PurePath],
     refused: Sequence[str],
-    recorded: str | None = None,
 ) -> str:
     """The brief for `item`, whose replay checkout is `checkout` and was `synced` where it holds a `uv.lock`. `roots`
     and `temp_dirs` are where its field paths are rewritten from, and `refused` what the brief must not name once they
-    are. A reviewer's brief is built from its item alone, so `recorded` is not read.
+    are.
 
     Raises:
         BriefError: the brief would still name one of `refused`, or a `commit-message` item holds no message for its
@@ -61,8 +61,6 @@ def render(
             brief = _completed(item, checkout, rewritten(_account(item)))
         case "blind":
             brief = _blind(item, checkout, synced=synced, rewritten=rewritten)
-        case "recorded":
-            raise ValueError("the reviewer is never given a recorded brief: an arm names one of its role's shapes")
     if named := fieldpaths.named(brief, refused):
         raise BriefError(f"{item.key}: its {shape} brief would name {', '.join(named)}")
     return brief
@@ -79,11 +77,6 @@ def parse(reply: str) -> tuple[Finding, ...] | None:
     if not isinstance(listed, list):
         return None
     return tuple(_finding(f"F{number}", entry) for number, entry in enumerate(listed, 1) if isinstance(entry, dict))
-
-
-def ruling(reply: str) -> None:
-    """None: a reviewer lists findings and rules on no criteria."""
-    return None
 
 
 def _locate(item: Item, checkout: PurePath) -> str:

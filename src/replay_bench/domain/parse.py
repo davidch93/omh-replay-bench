@@ -3,15 +3,14 @@
 Every refusal is one `FormatError` naming the file, the field (as `defects[2].class`) and the reason. Two policies:
 
 - **Keys.** A file written against one of this tool's own contracts (an arm, a bundle, a verdict, a match, a set's
-  `set.toml`, a suite, a set's `briefs.json`, a run's `manifest.json`, a round's `manifest.json`, `grades.json` and
-  `adjudication.json`, a matcher's record and attempts, a blinding assignment, a calibration and its calls, a host's
-  `host.json`) refuses a key it does not know, so a misspelt key fails instead of being dropped. The kits' item, labels
-  and findings files, what a host serves, the events a run streams, a field host store's messages and the result a
-  matcher session prints, are read as projections: their writers recorded more than the engine reads, and the keys it
-  does not read are ignored.
+  `set.toml`, a suite, a run's `manifest.json`, a round's `manifest.json`, `grades.json` and `adjudication.json`, a
+  matcher's record and attempts, a blinding assignment, a calibration and its calls, a host's `host.json`) refuses a
+  key it does not know, so a misspelt key fails instead of being dropped. The kits' item, labels and findings files,
+  what a host serves, the events a run streams and the result a matcher session prints, are read as projections: their
+  writers recorded more than the engine reads, and the keys it does not read are ignored.
 - **Ids.** An id another file cites is unique where it is defined: a label's defects, a run's findings, a bundle's
-  defects, sides and side findings, and the items of a `briefs.json`. A verdict that grades a defect or a side twice
-  parses, so `checks.check_verdict` can name it.
+  defects, sides and side findings. A verdict that grades a defect or a side twice parses, so `checks.check_verdict`
+  can name it.
 
 `schema_version` is read from every JSON document: absent means 1, and a newer version is refused.
 """
@@ -42,15 +41,12 @@ from replay_bench.domain.model import (
     OUTCOMES,
     ROLE_SHAPES,
     ROLES,
-    RULINGS,
     SETTLED_BY,
     SEVERITIES,
     Applied,
     Arm,
     Assignment,
     Attempt,
-    BriefSource,
-    BriefsRecord,
     Bundle,
     BundleDefect,
     BundleSide,
@@ -58,7 +54,6 @@ from replay_bench.domain.model import (
     Call,
     Calls,
     Defect,
-    Dispatch,
     Event,
     Extra,
     Finding,
@@ -182,8 +177,8 @@ def parse_labels(value: object, path: PurePath) -> LabelSet:
 
 def parse_findings(value: object, path: PurePath) -> Findings:
     """A run's `<key>.findings.json`, in the findings form or the raw form. A file that records no `outcome` is an
-    old kit's, whose outcome is `ok` when it holds a findings list and `unparsed` when it does not. A `ruling` is
-    refused on any other outcome than `ok`. Raises `FormatError`."""
+    old kit's, whose outcome is `ok` when it holds a findings list and `unparsed` when it does not. Raises
+    `FormatError`."""
     doc = _document(value, path)
     findings = doc.objects("findings", _finding) if "findings" in doc.data else None
     if findings is not None:
@@ -192,9 +187,6 @@ def parse_findings(value: object, path: PurePath) -> Findings:
     if (outcome == "ok") != (findings is not None):
         holds = "holds a findings list" if findings is not None else "holds no findings list"
         raise doc.error("outcome", f"{outcome!r}, but the file {holds}: only an ok item has findings")
-    ruling = doc.opt_choice("ruling", RULINGS)
-    if ruling is not None and outcome != "ok":
-        raise doc.error("ruling", f"{ruling!r} on an item that ended {outcome!r}: only an ok item has a ruling")
     return Findings(
         outcome=outcome,
         findings=findings,
@@ -206,7 +198,6 @@ def parse_findings(value: object, path: PurePath) -> Findings:
         steps=doc.opt_integer("steps"),
         seconds=doc.opt_number("seconds"),
         leak_paths=doc.opt_strings("leak_paths") or (),
-        ruling=ruling,
     )
 
 
@@ -310,26 +301,6 @@ def parse_suite(value: object, path: PurePath) -> Suite:
             raise doc.error(f"sets[{index}]", f"{name!r} is not {NAME_SHAPE}")
     _refuse_duplicates(doc, "sets", list(sets))
     return Suite(sets=sets)
-
-
-def parse_briefs(value: object, path: PurePath) -> BriefsRecord:
-    """A role's `briefs.json` for a set. An item listed twice, or both with a brief and with none, is refused. Raises
-    `FormatError`."""
-    doc = _document(value, path)
-    doc.only("schema_version", "searched", "briefs", "no_dispatch")
-    searched = doc.strings("searched")
-    for index, digest in enumerate(searched):
-        if not SHA256.fullmatch(digest):
-            raise doc.error(f"searched[{index}]", f"{digest!r} is not a sha256 in lowercase hex")
-    briefs = doc.objects("briefs", _brief_source)
-    no_dispatch = doc.strings("no_dispatch", nonempty=True)
-    _refuse_duplicates(doc, "briefs", [brief.key for brief in briefs], "key")
-    _refuse_duplicates(doc, "no_dispatch", list(no_dispatch))
-    keys = {brief.key for brief in briefs}
-    for index, key in enumerate(no_dispatch):
-        if key in keys:
-            raise doc.error(f"no_dispatch[{index}]", f"{key!r} has a brief")
-    return BriefsRecord(searched=searched, briefs=briefs, no_dispatch=no_dispatch)
 
 
 def parse_run_manifest(value: object, path: PurePath) -> RunManifest:
@@ -624,47 +595,11 @@ def parse_event(value: object, where: PurePath) -> Event:
             return Event(type=kind, session=session)
 
 
-def parse_dispatches(value: object, where: PurePath) -> tuple[Dispatch, ...]:
-    """The sessions an assistant message's `subagent` calls started, from the message's `data` in an OpenCode 2 store.
-    A projection: of each call, the agent and brief of its input, the session its metadata names and its own time. A
-    call that started no session, as one the host refused before it ran, is no dispatch. Raises `FormatError`."""
-    doc = _Object.of(value, where, "")
-    dispatches: list[Dispatch] = []
-    for part in doc.objects("content", lambda part: part):
-        if part.data.get("type") != "tool" or part.data.get("name") != "subagent":
-            continue
-        state = part.table("state")
-        metadata = state.opt_table("metadata")
-        if metadata is None or metadata.data.get("sessionID") is None:
-            continue
-        sent = state.table("input")
-        dispatches.append(
-            Dispatch(
-                agent=sent.string("agent", nonempty=True),
-                session=metadata.string("sessionID", nonempty=True),
-                called_ms=part.table("time").integer("created"),
-                prompt=sent.string("prompt"),
-            )
-        )
-    return tuple(dispatches)
-
-
 def _text(value: object) -> str:
     """A text field of an event as the host wrote it: a string as it is, nothing as empty, anything else as JSON."""
     if value is None:
         return ""
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-
-
-def _brief_source(obj: _Object) -> BriefSource:
-    obj.only("key", "quest", "dispatch", "called_ms", "store_sha256")
-    return BriefSource(
-        key=obj.string("key", nonempty=True),
-        quest=obj.string("quest", nonempty=True),
-        dispatch=obj.string("dispatch", nonempty=True),
-        called_ms=obj.integer("called_ms"),
-        store_sha256=obj.matching("store_sha256", SHA256, "a sha256 in lowercase hex"),
-    )
 
 
 def _quest(obj: _Object) -> Quest:

@@ -511,8 +511,6 @@ def _score_lines(title: str, score: Score, read: str) -> list[str]:
         lines.append(f"  {name} by severity: {_by(recall.by_severity)}")
     unparsed = score.outcomes.get("unparsed", ())
     lines.append(f"  replies: empty {_keys(score.empty)}; unparsed {_keys(unparsed)}")
-    if score.rulings:
-        lines.append("  rulings: " + "; ".join(f"{name} {_keys(keys)}" for name, keys in score.rulings.items()))
     extras = sum(score.extras.values())
     per_item = f", {extras / score.scored:.1f} per scored item" if score.scored else ""
     assessed = ", ".join(f"{name} {count}" for name, count in score.extras.items())
@@ -645,7 +643,6 @@ def _score_json(score: Score) -> Json:
         "strict": _recall_json(score.strict),
         "lenient": _recall_json(score.lenient),
         "empty": list(score.empty),
-        **({"rulings": {name: list(keys) for name, keys in score.rulings.items()}} if score.rulings else {}),
         "extras": dict(score.extras),
         "cost": _cost_json(score.cost),
         "steps": list(score.steps),
