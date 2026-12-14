@@ -1,4 +1,5 @@
-"""Read-only questions to git, asked through `proc`: of a set's bare clones, and of the checkout this tool runs from.
+"""Read-only questions to git, asked through `proc`: of a set's bare clones, of the checkout this tool runs from, and
+of the local omh clone a host stages a commit from, whose tree `archive` writes out without touching the clone.
 
 Git runs without the maintainer's global or system config, so no hook path, alias or credential helper set there can
 act on a set's copy.
@@ -13,6 +14,8 @@ from replay_bench.adapters import proc
 
 GIT_TIMEOUT_S = 30.0
 """Each question is a local object lookup, done in milliseconds; the bound only stops a wedged git."""
+ARCHIVE_TIMEOUT_S = 120.0
+"""`git archive` writes a commit's whole tree: about a second for omh's; the bound only stops a wedged git."""
 
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
 
@@ -22,6 +25,10 @@ OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 class NotARepository(Exception):
     """A path that holds no git repository."""
+
+
+class GitError(Exception):
+    """A git command that exited with an error. The message holds git's own."""
 
 
 def missing_commits(git_dir: Path, oids: Iterable[str]) -> list[str]:
@@ -60,10 +67,43 @@ def head_commit(directory: Path) -> str | None:
     Raises:
         proc.ProcError: git cannot be started, or ran past its bound.
     """
-    done = proc.run(["git", "-C", str(directory), "rev-parse", "HEAD"], timeout_s=GIT_TIMEOUT_S, env=GIT_ENV)
+    done = _git_in(directory, "rev-parse", "HEAD")
     commit = done.stdout.strip()
     return commit if done.returncode == 0 and OBJECT_ID.fullmatch(commit) else None
 
 
+def has_commit(repo: Path, oid: str) -> bool:
+    """Whether the repository at `repo`, a clone with a work tree or a bare one, holds commit `oid`. A value that is not
+    a full object id names none, without asking git, where it could read as an option.
+
+    Raises:
+        NotARepository: `repo` holds no repository.
+        proc.ProcError: git cannot be started, or a lookup ran past its bound.
+    """
+    if not repo.is_dir() or _git_in(repo, "rev-parse", "--git-dir").returncode != 0:
+        raise NotARepository(f"{repo}: not a git repository")
+    return bool(OBJECT_ID.fullmatch(oid)) and _git_in(repo, "cat-file", "-e", f"{oid}^{{commit}}").returncode == 0
+
+
+def archive(repo: Path, oid: str, output: Path) -> None:
+    """Write the tree of commit `oid` of the repository at `repo` to `output`, as a tar: the files the commit tracks,
+    with no `.git`, whatever the clone's work tree holds.
+
+    Raises:
+        GitError: `oid` is not a full object id, or git refused, as for a commit the repository does not hold.
+        proc.ProcError: git cannot be started, or ran past its bound.
+    """
+    if not OBJECT_ID.fullmatch(oid):
+        raise GitError(f"{oid!r} is not a full commit id")
+    done = _git_in(repo, "archive", "--format=tar", f"--output={output}", oid, timeout_s=ARCHIVE_TIMEOUT_S)
+    if done.returncode != 0:
+        raise GitError(f"git archive of commit {oid[:12]} in {repo} exited {done.returncode}: {done.stderr.strip()}")
+
+
 def _git(git_dir: Path, *args: str) -> proc.Completed:
     return proc.run(["git", f"--git-dir={git_dir}", *args], timeout_s=GIT_TIMEOUT_S, env=GIT_ENV)
+
+
+def _git_in(directory: Path, *args: str, timeout_s: float = GIT_TIMEOUT_S) -> proc.Completed:
+    """Git, in the repository that holds `directory`."""
+    return proc.run(["git", "-C", str(directory), *args], timeout_s=timeout_s, env=GIT_ENV)

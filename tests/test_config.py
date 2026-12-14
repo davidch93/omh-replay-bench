@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from replay_bench import config
-from replay_bench.domain.model import Arm, Limits, OmhBundle, OmhRelease, Price
+from replay_bench.domain.model import Arm, Limits, OmhBundle, OmhCommit, Price
 
 
 def test_an_absolute_xdg_config_home_is_used(tmp_path: Path) -> None:
@@ -53,7 +53,6 @@ def test_hosts_and_their_live_sources_default_under_the_xdg_homes(tmp_path: Path
     assert loaded.hosts_root == tmp_path / "XDG_STATE_HOME" / "omh-replay-bench" / "hosts"
     assert loaded.host == config.HostConfig(
         live_store=tmp_path / "XDG_DATA_HOME" / "opencode" / "opencode.db",
-        omh_cache=tmp_path / "XDG_CACHE_HOME" / "opencode" / "npm",
         search_path="/opt/bin:/usr/bin",
     )
 
@@ -96,18 +95,18 @@ def test_the_host_table_reads_into_its_typed_values(tmp_path: Path, monkeypatch:
     path = tmp_path / "config.toml"
     path.write_text(
         '[roots]\nhosts = "~/hosts"\n[host]\nbase = "~/base.json"\ncredential = "gateway"\n'
-        'omh_package = "@org/omh"\ntools = ["git"]\n[host.env]\nUV_CACHE_DIR = "~/uv"\nPLAIN = "x"\n',
+        'omh_repo = "~/src/omh"\ntools = ["git"]\n[host.env]\nUV_CACHE_DIR = "~/uv"\nPLAIN = "x"\n',
         encoding="utf-8",
     )
 
     loaded = config.load(path, {"PATH": "/usr/bin"})
 
     assert loaded is not None
-    assert (loaded.hosts_root, loaded.host.base, loaded.host.credential, loaded.host.omh_package) == (
+    assert (loaded.hosts_root, loaded.host.base, loaded.host.credential, loaded.host.omh_repo) == (
         tmp_path / "hosts",
         tmp_path / "base.json",
         "gateway",
-        "@org/omh",
+        tmp_path / "src" / "omh",
     )
     assert (loaded.host.tools, loaded.host.env) == (("git",), {"UV_CACHE_DIR": str(tmp_path / "uv"), "PLAIN": "x"})
 
@@ -211,16 +210,17 @@ def test_field_roots_prices_and_zero_booked_providers_read_into_typed_values(tmp
     assert loaded.booked_zero == {"go"}
 
 
-ARM = """\
-name = "shipped-4.9.0"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+ARM = f"""\
+name = "omh-main"
 role = "reviewer"
 brief = "blind"
 
 [host]
-opencode = "2.4.2"
+opencode = "2.5.1"
 
 [omh]
-release = "4.9.0"
+commit = "{COMMIT}"
 
 [limits]
 timeout_s = 1800
@@ -240,7 +240,7 @@ def test_the_example_arm_loads() -> None:
 
     assert (arm.role, arm.omh, arm.limits) == (
         "reviewer",
-        OmhRelease(version="4.9.0"),
+        OmhCommit(commit="a5a1e3aac8a87d4f34c4bcad9530ea8820f29500"),
         Limits(timeout_s=1800, budget_usd=40, jobs=4),
     )
 
@@ -249,11 +249,11 @@ def test_an_arm_reads_into_its_typed_values_with_defaults_for_what_it_leaves_out
     pinned = ARM + '\n[model]\npin = "provider-a/model-b"\n\n[host.overlay]\nshare = "disabled"\nlimit = [1, 2.5]\n'
 
     assert config.load_arm(write_arm(tmp_path, pinned)) == Arm(
-        name="shipped-4.9.0",
+        name="omh-main",
         role="reviewer",
         brief="blind",
-        opencode="2.4.2",
-        omh=OmhRelease(version="4.9.0"),
+        opencode="2.5.1",
+        omh=OmhCommit(commit=COMMIT),
         limits=Limits(timeout_s=1800, budget_usd=40, jobs=1),
         model="provider-a/model-b",
         overlay={"share": "disabled", "limit": [1, 2.5]},
@@ -266,16 +266,26 @@ def test_an_arms_omh_options_read_as_the_plugin_entry_passes_them(tmp_path: Path
     assert config.load_arm(write_arm(tmp_path, text)).omh_options == {"budgets": {"ceilingUSD": 20}}
 
 
+def test_an_arm_with_no_omh_table_runs_opencode_alone(tmp_path: Path) -> None:
+    arm = config.load_arm(write_arm(tmp_path, ARM.replace(f'[omh]\ncommit = "{COMMIT}"\n', "")))
+
+    assert (arm.omh, arm.omh_options) == (None, {})
+
+
 @pytest.mark.parametrize(
     ("edit", "names"),
     [
         (("[limits]", "price_usd = 3\n\n[limits]"), "price_usd: unknown key"),
         (("[host]", "[host]\nport = 4096"), "host.port: unknown key"),
-        (('release = "4.9.0"', 'release = "4.9.0"\nchannel = "beta"'), "omh.channel: unknown key"),
+        (("[limits]", "[omh.extra]\n\n[limits]"), "omh.extra: unknown key (known: commit, bundle, options)"),
         (("budget_usd = 40", "budget_usd = 40\njobz = 2"), "limits.jobz: unknown key"),
         (("[limits]", '[model]\npin = "a/b"\nvariant = "high"\n\n[limits]'), "model.variant: unknown key"),
-        (('release = "4.9.0"', 'release = "4.9.0"\nbundle = "dist"'), "omh: holds both release and bundle"),
-        (('release = "4.9.0"', ""), "omh: names no OMH: give release or bundle"),
+        (("[limits]", 'bundle = "dist"\n\n[limits]'), "omh: holds both commit and bundle"),
+        ((f'commit = "{COMMIT}"', ""), "omh: names no OMH: give commit or bundle, or leave [omh] out"),
+        ((f'commit = "{COMMIT}"', 'release = "4.9.0"'), "omh.release: unknown key"),
+        ((f'commit = "{COMMIT}"', 'commit = "0123456"'), "omh.commit: '0123456' is not a full commit id"),
+        ((f'commit = "{COMMIT}"', 'commit = "main"'), "omh.commit: 'main' is not a full commit id"),
+        ((f'commit = "{COMMIT}"', f'commit = "{COMMIT.upper()}"'), "is not a full commit id"),
         (("budget_usd = 40", ""), "limits.budget_usd: is required"),
         (("budget_usd = 40", "budget_usd = 0"), "limits.budget_usd: must be above 0"),
         (("budget_usd = 40", "budget_usd = 40\njobs = 0"), "limits.jobs: must be 1 or more"),
@@ -284,12 +294,12 @@ def test_an_arms_omh_options_read_as_the_plugin_entry_passes_them(tmp_path: Path
         (('role = "reviewer"', 'role = "verifier"'), "role: 'verifier' is not one of reviewer"),
         (('brief = "blind"', 'brief = "terse"'), "brief: 'terse' is not one of blind, commit-message"),
         (('brief = "blind"', 'brief = "briefed"'), "brief: 'briefed' is not one of blind, commit-message"),
-        (('name = "shipped-4.9.0"', 'name = "runs/x"'), "name: 'runs/x' is not a name of letters"),
-        (('opencode = "2.4.2"', 'opencode = "v2.4.2"'), "host.opencode: 'v2.4.2' is not a version"),
-        (('release = "4.9.0"', 'release = "latest"'), "omh.release: 'latest' is not a version"),
+        (('name = "omh-main"', 'name = "runs/x"'), "name: 'runs/x' is not a name of letters"),
+        (('opencode = "2.5.1"', 'opencode = "v2.5.1"'), "host.opencode: 'v2.5.1' is not a version"),
         (("[limits]", '[model]\npin = "model-b"\n\n[limits]'), "model.pin: 'model-b' is not a provider/model id"),
         (("[omh]", "[host.overlay]\nsince = 2026-01-01\n\n[omh]"), "host.overlay.since: a date has no JSON form"),
-        (("[omh]", "[host.overlay]\nplugin = []\n\n[omh]"), "host.overlay.plugin: the host's plugin entry is built"),
+        (("[omh]", "[host.overlay]\nplugin = []\n\n[omh]"), "host.overlay.plugin: a host's plugins are built"),
+        (("[omh]", "[host.overlay]\nplugins = []\n\n[omh]"), "host.overlay.plugins: a host's plugins are built"),
         (("[limits]", "[omh.options]\nsince = 2026-01-01\n\n[limits]"), "omh.options.since: a date has no JSON"),
         (("[host]", "[host\n"), "not valid TOML"),
     ],
@@ -299,8 +309,12 @@ def test_an_arms_omh_options_read_as_the_plugin_entry_passes_them(tmp_path: Path
         "omh-key",
         "limits-key",
         "model-key",
-        "release-and-bundle",
+        "commit-and-bundle",
         "no-omh",
+        "release",
+        "short-commit",
+        "branch",
+        "uppercase-commit",
         "no-budget",
         "zero-budget",
         "zero-jobs",
@@ -311,10 +325,10 @@ def test_an_arms_omh_options_read_as_the_plugin_entry_passes_them(tmp_path: Path
         "briefed",
         "name",
         "opencode-version",
-        "release-version",
         "pin",
         "overlay-date",
         "overlay-plugin",
+        "overlay-plugins",
         "options-date",
         "toml",
     ],
@@ -345,13 +359,13 @@ def test_an_arm_file_that_is_not_utf8_is_refused(tmp_path: Path) -> None:
 
 
 def test_a_relative_bundle_is_read_from_the_arm_files_directory(tmp_path: Path) -> None:
-    path = write_arm(tmp_path, ARM.replace('release = "4.9.0"', 'bundle = "build/dist"'))
+    path = write_arm(tmp_path, ARM.replace(f'commit = "{COMMIT}"', 'bundle = "build/dist"'))
 
     assert config.load_arm(path).omh == OmhBundle(dist=tmp_path / "arms" / "build" / "dist")
 
 
 def test_a_home_relative_bundle_is_expanded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    path = write_arm(tmp_path, ARM.replace('release = "4.9.0"', 'bundle = "~/omh/dist"'))
+    path = write_arm(tmp_path, ARM.replace(f'commit = "{COMMIT}"', 'bundle = "~/omh/dist"'))
 
     assert config.load_arm(path).omh == OmhBundle(dist=tmp_path / "home" / "omh" / "dist")

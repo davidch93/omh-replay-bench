@@ -18,11 +18,13 @@ from support import (
     Kit,
     Load,
     Machine,
+    OmhClone,
     Repo,
     Roots,
     git,
     install_claude,
     make_machine,
+    make_omh_clone,
     seeded,
     write_item,
 )
@@ -114,10 +116,17 @@ def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+@pytest.fixture(scope="session")
+def omh_clone(tmp_path_factory: pytest.TempPathFactory) -> OmhClone:
+    """Built once and only ever read."""
+    return make_omh_clone(tmp_path_factory.mktemp("omh") / "omh")
+
+
 @pytest.fixture
-def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
+def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, omh_clone: OmhClone) -> Machine:
     """A machine for the host commands, with every XDG home inside the test's own directory, so no default the config
-    leaves out can reach the maintainer's live OpenCode store or caches."""
+    leaves out can reach the maintainer's live OpenCode store or caches, and its fake `bun` first on `PATH`, before any
+    real one."""
     for variable, directory in [
         ("XDG_CONFIG_HOME", "xdg-config"),
         ("XDG_DATA_HOME", "xdg-data"),
@@ -125,7 +134,9 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Machine:
         ("XDG_STATE_HOME", "xdg-state"),
     ]:
         monkeypatch.setenv(variable, str(tmp_path / directory))
-    return make_machine(tmp_path)
+    machine = make_machine(tmp_path, omh_clone)
+    monkeypatch.setenv("PATH", f"{machine.bun}{os.pathsep}{os.environ['PATH']}")
+    return machine
 
 
 @pytest.fixture

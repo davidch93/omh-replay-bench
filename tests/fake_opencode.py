@@ -1,15 +1,16 @@
 """A stand-in for a host's OpenCode CLI, installed by `tests/test_host.py` where `bench host up` stages the real one.
 
-It answers `--version`, and `serve --hostname 127.0.0.1 --port 0` as OpenCode 2.4.2 does in the ways `bench host`
+It answers `--version`, and `serve --hostname 127.0.0.1 --port 0` as OpenCode 2.5.1 does in the ways `bench host`
 relies on: it creates the store with its `credential` table, writes the listening line, takes basic auth against
 `OPENCODE_PASSWORD`, serves `/api/plugin` and `/api/agent` for the directory a request names, from what the host's
-config asks for, and answers `POST /api/session/<id>/interrupt`. It also answers `run`, as `bench run` calls it, with
-the events `--format json` streams.
+config asks for (its plugins under 2.5's `plugins` key), and answers `POST /api/session/<id>/interrupt`. It also
+answers `run`, as `bench run` calls it, with the events `--format json` streams.
 
 `fake.json` beside the real file sets its version, and may plant a host that differs, read again on every request:
 - `model`: the model the role's agent, the reviewer, is served with, whatever the config pins;
 - `system`: each role's agent's system prompt;
 - `omh`: `missing` serves no OMH, `failed` serves it failed;
+- `stray`: true serves a plugin the config does not list, as a host that also loads one from elsewhere would;
 - `lazy`: how many first requests answer with empty lists, as a host that has not loaded the directory yet does;
 - `fail_boot`: the boot, counting from 1, that exits before it listens;
 - `credential_table`: false makes a store with no `credential` table, as a CLI that keeps its credentials elsewhere;
@@ -176,17 +177,26 @@ def _handler(config: dict[str, Any], settings: dict[str, Any], password: str, co
 
 
 def _plugins(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, Any]]:
-    builtin = {"id": "opencode.agent", "source": {"type": "builtin"}, "state": {"status": "active"}}
-    spec = config["plugin"][0][0]
-    if settings.get("omh") == "missing":
-        return [builtin]
-    if spec.startswith("file://"):
-        omh: dict[str, Any] = {"source": {"type": "local", "path": spec.removeprefix("file://")}}
-    else:
-        omh = {"source": {"type": "package", "target": spec, "version": spec.rsplit("@", 1)[1]}}
-    if settings.get("omh") == "failed":
-        return [builtin, omh | {"state": {"status": "failed", "error": "Plugin failed to load"}}]
-    return [builtin, omh | {"id": "oh-my-hogwarts", "state": {"status": "active"}}]
+    served = [
+        {"id": name, "source": {"type": "builtin"}, "state": {"status": "active"}}
+        for name in ("opencode.agent", "opencode.provider")
+    ]
+    if settings.get("stray"):
+        served.append(
+            {"id": "stray", "source": {"type": "local", "path": "/elsewhere/stray"}, "state": {"status": "active"}}
+        )
+    for entry in config.get("plugins", []):
+        if settings.get("omh") == "missing":
+            continue
+        omh: dict[str, Any] = {
+            "id": "omh",
+            "source": {"type": "local", "path": entry["package"].removeprefix("file://")},
+        }
+        if settings.get("omh") == "failed":
+            served.append(omh | {"state": {"status": "failed", "error": "Plugin failed to load"}})
+        else:
+            served.append(omh | {"state": {"status": "active"}})
+    return served
 
 
 def _agents(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, Any]]:
@@ -199,7 +209,7 @@ def _agents(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, 
         return {"id": agent, "model": served_model, "system": system, "steps": steps}
 
     return [
-        {"id": "build", "model": None, "steps": None},  # 2.4.2 serves its own agents with no system key
+        {"id": "build", "model": None, "steps": None},  # 2.5.1 serves its own agents with no system key
         role("reviewer", "tier/frontier", 50),
     ]
 

@@ -56,6 +56,7 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import BinaryIO, Literal
 
+from replay_bench.domain import host as host_rules
 from replay_bench.domain.checks import Problem, check_calls, check_item, check_unique_keys
 from replay_bench.domain.model import (
     Applied,
@@ -72,7 +73,6 @@ from replay_bench.domain.model import (
     LabelSet,
     Match,
     MatcherRecord,
-    OmhRelease,
     Policy,
     Provenance,
     RoundManifest,
@@ -1077,7 +1077,6 @@ def _manifest_json(manifest: RunManifest) -> dict[str, object]:
 
 
 def _facts_json(facts: RunFacts) -> dict[str, object]:
-    omh = facts.omh
     return {
         "arm": facts.arm,
         "arm_sha256": facts.arm_sha256,
@@ -1085,9 +1084,7 @@ def _facts_json(facts: RunFacts) -> dict[str, object]:
         "brief": facts.brief,
         "host": facts.host,
         "opencode": facts.opencode,
-        "omh": {"release": omh.version}
-        if isinstance(omh, OmhRelease)
-        else {"bundle": omh.source, "tree_hash": omh.tree_hash},
+        "omh": host_rules.omh_json(facts.omh),
         "config_sha256": facts.config_sha256,
         "agent": facts.agent,
         "model": facts.model,

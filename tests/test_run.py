@@ -19,7 +19,7 @@ from replay_bench import cli, config
 from replay_bench.adapters import proc
 from replay_bench.roles import reviewer
 
-from support import ARM, PLANTED_KEY, Kit, Machine, bench, fakes, git, seed_set
+from support import PLANTED_KEY, Kit, Machine, bench, fakes, git, seed_set
 
 KEYS = ("widgets-1", "widgets-2")
 GONE_WITHIN_S = 10.0
@@ -66,7 +66,8 @@ def running_in_another_process(machine: Machine) -> Generator[subprocess.Popen[b
 def arm(machine: Machine, **limits: object) -> Path:
     """The machine's arm with `limits` replacing or adding `[limits]` keys: the arm's last table, so an added key goes
     at its end. Only its limits differ, so its host serves it as it serves the machine's arm."""
-    lines = [line for line in ARM.splitlines() if line.split(" = ", 1)[0] not in limits]
+    text = machine.arm.read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines() if line.split(" = ", 1)[0] not in limits]
     lines += [f"{key} = {json.dumps(value)}" for key, value in limits.items()]
     path = machine.root / f"arm-{'-'.join(limits) or 'same'}.toml"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -116,8 +117,8 @@ def test_a_run_records_each_items_findings_and_what_it_ran_on(up: Machine) -> No
     manifest = json.loads((up.root / "data" / "runs" / "r1" / "manifest.json").read_text(encoding="utf-8"))
     facts = manifest["ran"]
     assert (facts["opencode"], facts["omh"], facts["model"], facts["agent"]) == (
-        "2.4.2",
-        {"release": "4.9.0"},
+        "2.5.1",
+        {"commit": up.omh.commits[0]},
         "example-gateway/model-large#high",
         "reviewer",
     )
@@ -291,7 +292,7 @@ def test_resuming_on_another_host_that_serves_the_same_keeps_the_items_briefed_o
     assert run(up, arm_path=arm(up, timeout_s=1)) == cli.Exit.FOUND
     plant(up)
     other = up.root / "other.toml"
-    other.write_text(ARM.replace('name = "example"', 'name = "other"'), encoding="utf-8")
+    other.write_text(up.arm.read_text(encoding="utf-8").replace('name = "example"', 'name = "other"'), "utf-8")
     assert bench("host", "up", other) == cli.Exit.OK
 
     assert bench("run", other, "r1") == cli.Exit.OK

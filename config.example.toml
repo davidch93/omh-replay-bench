@@ -26,20 +26,19 @@
 [host]
 # What every scratch host on this machine is built from, read by `bench host`.
 #
-# Required by `bench host up` and `bench host check`: a JSON file that each host's opencode.jsonc is built on, before OMH's plugin entry,
-# the arm's model pin and the arm's overlay. It holds at least the `providers` block your arms' models run on, copied
-# from your OpenCode config and pinned here, so an edit there cannot change a host built later. It may also pin the
-# default `model`, the `title` agent and `policies`. It cannot hold `plugin`.
+# Required by `bench host up` and `bench host check`: a JSON file that each host's opencode.jsonc is built on, before
+# OMH's plugin entry, the arm's model pin and the arm's overlay. It holds at least the `providers` block your arms'
+# models run on, copied from your OpenCode config and pinned here, so an edit there cannot change a host built later.
+# It may also pin the default `model`, the `title` agent and `policies`. It cannot hold `plugin` or `plugins`.
 # base = "~/.config/omh-replay-bench/host-base.json"
 # The provider whose active API-key credential row a host copies from your OpenCode store when its arm pins no model.
 # An arm that pins `provider/model` takes that provider's row. Exactly one such row must exist; an OAuth row is never
 # taken.
 # credential = "example-gateway"
-# OMH's npm package name, which an arm on an OMH release needs.
-# omh_package = "@example-org/oh-my-hogwarts"
-# Where your OpenCode keeps the plugins it has fetched. A release is copied from it, because a host's own fetch has no
-# registry token. Default: $XDG_CACHE_HOME/opencode/npm.
-# omh_cache = "~/.cache/opencode/npm"
+# Required by an arm on an omh commit: a local clone of omh that holds the commit. It is only read: a host stages the
+# commit's tree with git archive, so the clone's branch, work tree and anything uncommitted never reach it. Fetch a
+# commit there before an arm names it. A host installs the tree's dependencies with the bun on your PATH.
+# omh_repo = "~/src/omh"
 # Your OpenCode store, read for that one row and never written. Default: $XDG_DATA_HOME/opencode/opencode.db.
 # store = "~/.local/share/opencode/opencode.db"
 # Programs on your PATH that each host's bin/ links, ahead of /usr/bin and /bin. gh, glab and opencode are refused.

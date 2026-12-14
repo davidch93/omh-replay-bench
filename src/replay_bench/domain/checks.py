@@ -56,6 +56,7 @@ type Rule = Literal[
     "omh-missing",
     "omh-failed",
     "omh-differs",
+    "plugin-loaded",
     "agent-missing",
     "model-differs",
     "facts-differ",

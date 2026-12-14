@@ -15,7 +15,7 @@ from replay_bench.adapters import git, host, proc, store
 from replay_bench.domain import host as host_rules
 from replay_bench.domain import policy
 from replay_bench.domain.checks import Problem
-from replay_bench.domain.model import Arm, HostRecord, JsonValue, OmhBundle, OmhRelease, Served
+from replay_bench.domain.model import Arm, HostRecord, JsonValue, OmhBundle, Served
 from replay_bench.domain.parse import NAME, NAME_SHAPE, FormatError, parse_host_base
 
 log = logging.getLogger(__name__)
@@ -95,17 +95,14 @@ def host_home(loaded: config.Config, name: str) -> host.Home:
     return host.home(loaded.hosts_root, name)
 
 
-def host_base(settings: config.HostConfig, arm: Arm) -> tuple[Mapping[str, JsonValue], str]:
-    """The config base a host for `arm` is built on, and its file's sha256.
+def host_base(settings: config.HostConfig) -> tuple[Mapping[str, JsonValue], str]:
+    """The config base every host is built on, and its file's sha256.
 
     Raises:
-        UsageError: the config names no base, its base file is unusable, or it names no OMH package for a release
-            arm.
+        UsageError: the config names no base, or its base file is unusable.
     """
     if settings.base is None:
         raise UsageError("the config names no [host] base: the JSON file every host's opencode.jsonc is built on")
-    if isinstance(arm.omh, OmhRelease) and settings.omh_package is None:
-        raise UsageError(f"arm {arm.name} loads OMH {arm.omh.version}: name OMH's npm package, [host] omh_package")
     try:
         base_bytes = settings.base.read_bytes()
         base = parse_host_base(store.load_json(settings.base), settings.base)
@@ -115,7 +112,7 @@ def host_base(settings: config.HostConfig, arm: Arm) -> tuple[Mapping[str, JsonV
 
 
 def served_check(
-    settings: config.HostConfig, arm: Arm, home: host.Home, record: HostRecord, base: Mapping[str, JsonValue]
+    loaded: config.Config, arm: Arm, home: host.Home, record: HostRecord, base: Mapping[str, JsonValue]
 ) -> tuple[Served, list[Problem]]:
     """What the host at `home` serves, and the problems `host_rules.served_problems` finds in it against `arm` and the
     `opencode.jsonc` the arm builds on `base` now.
@@ -123,13 +120,15 @@ def served_check(
     Raises:
         host.HostError, proc.ProcError: as `host.served` raises them.
     """
-    config_now = hashlib.sha256(host.config_of(home, arm, base, settings.omh_package)).hexdigest()
-    served = host.served(home, record, settings.env)
+    omh_root = loaded.hosts_root / host.OMH_CACHE
+    config_now = hashlib.sha256(host.config_of(home, arm, base, omh_root)).hexdigest()
+    served = host.served(home, record, loaded.host.env)
     bundle_now = None
     if isinstance(arm.omh, OmhBundle) and Path(arm.omh.dist).is_dir():
         bundle_now = host.tree_hash(Path(arm.omh.dist))
+    plugin = host.plugin_dir(home, arm, omh_root)
     problems = host_rules.served_problems(
-        arm, record, served, host=home.name, bundle_dir=str(home.bundle), bundle_now=bundle_now, config_now=config_now
+        arm, record, served, host=home.name, plugin=plugin, bundle_now=bundle_now, config_now=config_now
     )
     return served, problems
 
