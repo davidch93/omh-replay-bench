@@ -36,54 +36,8 @@ uv run bench --help
 
 `$XDG_CONFIG_HOME/omh-replay-bench/` replaces `~/.config/omh-replay-bench/` when that variable is set.
 
-Every command is built: `bench guard <path>…`, `bench host`, `bench sets`, `bench run`, `bench runs import`,
-`bench match`, `bench score` and `bench compare`.
-
-### One replay, end to end
-
-OMH 4.9.0's shipped reviewer on both answer keys, graded in one round with an old kit's run of the same arm. `<kits>`
-is the directory holding the old kits, and `<data>` is your data root. No command makes `suites/` or `arms/`: you write
-both.
-
-```sh
-# The answer keys and the old runs, once per data root.
-uv run bench sets import verifier-replay <kits>/verifier-replay first
-uv run bench sets import 2590-replay <kits>/2590-replay second
-mkdir -p <data>/suites <data>/arms
-printf 'sets = ["first", "second"]\n' > <data>/suites/pooled.toml
-uv run bench sets check --suite pooled
-uv run bench runs import <kits>/verifier-replay/runs/gpt-1 gpt-1 --set first --round 6 --step-bound 50
-uv run bench runs import <kits>/verifier-replay/runs/gpt-1-regrade gpt-1 --set first --round 7
-uv run bench runs import <kits>/verifier-replay/runs/gpt62-1 gpt62-1 --set first --round 7 --step-bound 50
-
-# Calibrate the headless matcher before it grades: a person calls, blind, the grades it and a stored round split on.
-uv run bench match prep c1 --runs gpt-1 gpt62-1 --set first
-uv run bench match import c1 --from 7 --as r7
-uv run bench match grade c1 --model claude-opus-5-5 --budget 4 --pilot 2 --jobs 2
-uv run bench match grade c1 --model claude-opus-5-5 --budget 20 --jobs 4  # again, until no verdict is owed
-uv run bench match draw c1 q1 --by maintainer --split m1 r7 --split m2 r7
-#   the maintainer calls each grade in rounds/c1/calibrations/q1/calls.toml, from sheet.md, running nothing else on c1
-uv run bench match agree c1 q1 --json                               # the calls against m1, m2 and r7
-uv run bench match check c1 --pair m1 r7 --json                     # only after the calls: it prints the drawn grades
-
-# The arm, on its own host. <data>/arms/shipped-4.9.0-gpt61.toml is written from arms/example.toml.
-uv run bench host up <data>/arms/shipped-4.9.0-gpt61.toml
-uv run bench host check shipped-4.9.0-gpt61
-uv run bench run <data>/arms/shipped-4.9.0-gpt61.toml gpt-2 --suite pooled --pilot 2
-uv run bench run <data>/arms/shipped-4.9.0-gpt61.toml gpt-2
-uv run bench host down shipped-4.9.0-gpt61 --purge
-
-# The new run and the old one, graded in one round by the headless matcher the calibration cleared.
-uv run bench match prep r8 --runs gpt-2 gpt-1 --suite pooled
-uv run bench match grade r8 --model claude-opus-5-5 --budget 4 --pilot 2 --jobs 2
-uv run bench match grade r8 --model claude-opus-5-5 --budget 25 --jobs 4  # again, until no verdict is owed
-uv run bench match check r8                                         # every verdict checked; the disputed grades
-uv run bench match grade r8 --matcher m3 --model claude-opus-5-5 --budget 10 --jobs 4  # the disputed bundles only
-uv run bench match adjudicate r8 --by m3
-uv run bench match apply r8
-uv run bench score gpt-2 --round r8
-uv run bench compare gpt-2 gpt-1 --round r8 --set first
-```
+Every command is built: `bench guard <path>…`, `bench host`, `bench sets`, `bench run`, `bench match`, `bench score`
+and `bench compare`. The walkthrough of one replay end to end lands with the v0 corpus's set import (#2).
 
 ## Hosts
 
@@ -124,9 +78,10 @@ A set is one answer key, under `sets/<set>/` in the data root: `set.toml` (its p
 `calls.toml` (the maintainer's calls on ambiguous defects, edited in place), `items/<key>/` and `repos/<name>.git`. A
 suite, `suites/<suite>.toml`, lists sets to read together as `sets = ["first", "second"]`.
 
+A set is written whole by its import, and importing an unchanged source again writes nothing. The import of the v0
+corpus lands with #2.
+
 ```sh
-uv run bench sets import verifier-replay <kit-dir> first     # re-importing an unchanged kit writes nothing
-uv run bench sets import 2590-replay <kit-dir> second
 uv run bench sets list
 uv run bench sets check first second                         # or: --suite <suite>
 ```
@@ -147,9 +102,9 @@ uv run bench run <data>/arms/shipped.toml gpt-2                             # th
 ```
 
 - **Each item** gets a fresh checkout under the host's `work/`, holding only the history up to the reviewed head. A
-  reviewer's brief is the old kits' own, with every path into the item's field tree pointed at the replay checkout.
-  The role's `gh` answers `gh issue view` from the item's issues as they stood when its quest began, and refuses the
-  rest.
+  reviewer's brief is built from its item alone, with every path into the item's field tree pointed at the replay
+  checkout. The role's `gh` answers `gh issue view` from the item's issues as they stood when its quest began, and
+  refuses the rest.
 - **Field paths.** A brief names the tree its field quest worked in: the repo's field checkout under one of
   `[fields] roots`, or a worktree of it, beside it (`<repo>-<suffix>`), under this machine's temp directory
   (`<tmp>/opencode/<name>`, where `<tmp>` is `TMPDIR` or `/tmp`, as given and resolved: the field's host ran on this
@@ -163,8 +118,8 @@ uv run bench run <data>/arms/shipped.toml gpt-2                             # th
 - **Each item ends in one outcome:** `ok` or `unparsed` (scored), or `contaminated`, `timeout`, `infra`, `aborted` or
   `not-run`. Running the run again runs only the items that did not end scored, `--force` all of them. It refuses
   (exit 3) when the host no longer serves what the run began on, or when this tool would now brief an item the run
-  keeps otherwise than it was briefed. It never writes to a run that a round grades or that was imported, and refuses
-  a run another `bench run` is running.
+  keeps otherwise than it was briefed. It never writes to a run that a round grades, and refuses a run another
+  `bench run` is running.
 - **Its own field repo** holds the fix the item is keyed on, and the host confines no file access, so a role can read
   it. An item whose role reached it ends `contaminated` where it would have been scored. A tool call reached it when
   the place it reads, as its input names it (a file tool's `path`, a shell's working directory or command), is a path
@@ -190,8 +145,6 @@ key: `rounds/<round>/matches/<run>/` holds a run's grades in it. A run graded tw
 has its grades in two rounds.
 
 ```sh
-uv run bench runs import <kit>/runs/gpt-1 gpt-1 --set first --round 6 --step-bound 50
-uv run bench runs import <kit>/runs/gpt-1-regrade gpt-1 --set first --round 7   # a regrade: same findings, new round
 uv run bench score gpt-1 --round 6                 # --json prints the same report as JSON
 uv run bench compare gpt62-1 gpt-1                  # in the one round that graded both
 ```
@@ -212,7 +165,7 @@ uv run bench compare gpt-2-1 gpt-1 --round r8
   would tell a run apart scrubbed out: the run's, its host's, its arm's, its model's and its checkout's. Which run each
   side is stays under the keys root (by default `$XDG_STATE_HOME/omh-replay-bench/keys/`), never in the round.
 - **Runs over different sets.** A round's runs need not cover the same sets. Each bundle holds a side for each run
-  that covers its item's set, so a run on a suite shares a round with an imported run on one of its sets, and
+  that covers its item's set, so a run on a suite shares a round with a run on one of its sets, and
   `bench compare --set` compares them there. Each run must cover one of the sets the round reads.
 - **The contract.** A bundle goes in and a verdict comes out, in the shape of
   [`schema/verdict.v1.json`](src/replay_bench/schema/verdict.v1.json), under the matcher prompt
@@ -262,9 +215,6 @@ uv run bench compare gpt-2-1 gpt-1 --round r8
   matcher to the name it was given: only the model each session records as served would show the change. No other
   model or prompt has been measured, and `--sample` above is what checks the grades the pair agree on.
 
-`bench runs import` reads an old kit's run and never writes to it. It refuses an item whose grades do not fit the answer
-key and the findings. A regrade joins its base run only when its findings are the base run's, byte for byte.
-
 `bench score` reports each set and, for a run on several, the sets pooled:
 
 - strict and lenient recall, both while they differ, by class and by severity;
@@ -282,8 +232,7 @@ A side may pool runs of one arm as a comma list, with as many runs on each side:
 `bench compare gpt-2-1,gpt-2-2 gpt-1-1,gpt-1-2`. A side's hits on an item are summed over its runs and its defects
 counted once a run, so the sign test and the bootstrap still count items. An item is paired only where every run scored
 it. The report adds each run's own strict hits, so the spread between runs shows. Runs `bench run` ran on one side must
-share every fact a resume would check, the step bound included, or the compare exits 3. An imported run records no
-facts and pools with any.
+share every fact a resume would check, the step bound included, or the compare exits 3.
 
 ## Developing
 

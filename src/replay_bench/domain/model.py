@@ -240,7 +240,7 @@ class Findings:
     cost_usd: float | None = None
     """Cost as the provider booked it, which is $0 on an allowance plan."""
     list_cost_usd: float | None = None
-    """Cost at the provider's list price. The old kits never recorded it."""
+    """Cost at the provider's list price, as `bench run` reckons a run's spend and budget."""
     tokens_in: int | None = None
     tokens_out: int | None = None
     steps: int | None = None
@@ -255,15 +255,6 @@ class Findings:
         if (self.outcome == "ok") != (self.findings is not None):
             holds = "a findings list" if self.findings is not None else "no findings list"
             raise ValueError(f"{self.outcome!r} with {holds}: only an ok item has findings")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class KitImport:
-    """Where files taken from an old kit came from, as their import recorded it."""
-
-    source: str
-    """The kit directory's absolute path when it was imported."""
-    imported: date
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -306,8 +297,7 @@ class RunManifest:
     """A run's `manifest.json`. Its id is its directory's name."""
 
     sets: tuple[RunSet, ...]
-    made: KitImport | RunFacts
-    """How the run came to be: imported from an old kit, or run by `bench run`."""
+    facts: RunFacts
     step_bound: int | None = None
     """The most steps the role could take, where it is known: an item that took that many was cut off."""
 
@@ -392,16 +382,8 @@ class Applied:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class GradesInfo:
-    """A round's `grades.json` for one run: where that run's grades in the round came from."""
-
-    made: KitImport | Applied
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
 class RoundManifest:
-    """A round `bench match prep` made: its `manifest.json`. Its id is its directory's name. A round that holds only
-    grades imported with a kit's run has none."""
+    """A round `bench match prep` made: its `manifest.json`. Its id is its directory's name."""
 
     runs: tuple[str, ...]
     sets: tuple[RunSet, ...]

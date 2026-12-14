@@ -26,7 +26,6 @@ from replay_bench.cli.common import (
 )
 from replay_bench.domain import checks, scoring
 from replay_bench.domain import run as run_rules
-from replay_bench.domain.model import Applied, RunFacts
 from replay_bench.domain.parse import FormatError
 
 log = logging.getLogger(__name__)
@@ -102,7 +101,7 @@ def _score(args: argparse.Namespace) -> int:
         (_read_set(reading, recorded), scoring.score(items[reading.id], bound)) for reading in selection.readings
     )
     pooled = scoring.score([item for scored in items.values() for item in scored], bound) if len(sets) > 1 else None
-    scored = report.RunScore(run=run.id, round=round_id, graded=grades.info.made, sets=sets, pooled=pooled)
+    scored = report.RunScore(run=run.id, round=round_id, graded=grades.applied, sets=sets, pooled=pooled)
     print_report(args, report.score_json(scored) if args.json else report.score_lines(scored))
     return Exit.OK
 
@@ -137,7 +136,7 @@ def _compare(args: argparse.Namespace) -> int:
         round=round_id,
         sets=tuple(_read_set(reading, {}) for reading in selection.readings),
         comparison=scoring.compare(scored[:per_side], scored[per_side:], seed=args.seed),
-        provisional=any(isinstance(made := grades.info.made, Applied) and made.provisional for grades in graded),
+        provisional=any(grades.applied.provisional for grades in graded),
     )
     print_report(args, report.compare_json(compared) if args.json else report.compare_lines(compared))
     return Exit.OK
@@ -174,8 +173,7 @@ def _check_pooled(sides: Sequence[Sequence[store.RunReading]]) -> None:
 
 
 def _side_run(run: store.RunReading) -> report.SideRun:
-    made = run.manifest.made
-    return report.SideRun(id=run.id, facts=made if isinstance(made, RunFacts) else None)
+    return report.SideRun(id=run.id, facts=run.manifest.facts)
 
 
 def _round(root: Path, runs: Sequence[store.RunReading], asked: str | None) -> str:

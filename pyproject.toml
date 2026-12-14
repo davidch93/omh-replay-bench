@@ -46,14 +46,12 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "PTH", "RUF", "TID251"]
 "os.path.expanduser".msg = "take a typed path from config.py"
 
 [tool.ruff.lint.isort]
-known-local-folder = ["old_kits", "support"]  # under tests/, which pytest and pyrefly put on their search paths
+known-local-folder = ["support"]  # under tests/, which pytest and pyrefly put on their search paths
 
 [tool.ruff.lint.per-file-ignores]
 "src/replay_bench/config.py" = ["TID251"]
 "src/replay_bench/adapters/proc.py" = ["TID251"]
 "tests/**" = ["TID251"]
-# The old kits' scorers, copied as they run: their file handling is theirs, not this repo's.
-"tests/old_kits/**" = ["TID251", "PTH", "SIM115"]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]

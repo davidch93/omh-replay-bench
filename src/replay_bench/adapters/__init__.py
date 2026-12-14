@@ -1,1 +1,1 @@
-"""Every module that touches the world: the disk, the processes this tool starts, and the old kits."""
+"""Every module that touches the world: the disk and the processes this tool starts."""

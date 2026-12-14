@@ -182,17 +182,15 @@ def resume_problems(
 
 
 def pooled_problems(runs: Sequence[tuple[str, RunManifest]]) -> list[Problem]:
-    """Each fact on which a run of `runs`, by id, differs from the first run `bench run` ran among them: runs pooled on
-    one side of a compare are one configuration, as a resumed run is. A run imported from a kit records no facts, and
-    pools with any."""
-    ran = [(run, manifest.made, manifest.step_bound) for run, manifest in runs if isinstance(manifest.made, RunFacts)]
-    if not ran:
+    """Each fact on which a run of `runs`, by id, differs from the first: runs pooled on one side of a compare are one
+    configuration, as a resumed run is."""
+    if not runs:
         return []
-    (first, facts, bound), *others = ran
+    (first, manifest), *others = runs
     return [
         Problem(rule="facts-differ", where=f"run {run}", detail=f"{label}: {own}, where run {first} ran {firsts}")
-        for run, other, other_bound in others
-        for label, firsts, own in _moved(facts, bound, other, other_bound)
+        for run, other in others
+        for label, firsts, own in _moved(manifest.facts, manifest.step_bound, other.facts, other.step_bound)
     ]
 
 

@@ -43,7 +43,6 @@ from replay_bench.domain.model import (
     HostRecord,
     Item,
     JsonValue,
-    KitImport,
     Price,
     Role,
     RunFacts,
@@ -209,7 +208,7 @@ def _prepare_run(loaded: config.Config, args: argparse.Namespace) -> _Prepared:
         RunSet(id=reading.id, content_hash=store.content_hash(reading.path, policy_of(reading)))
         for reading in selection.readings
     )
-    manifest = None if existing is not None else RunManifest(sets=run_sets, made=facts, step_bound=agent.steps)
+    manifest = None if existing is not None else RunManifest(sets=run_sets, facts=facts, step_bound=agent.steps)
     keys = tuple(entry.key for reading in selection.readings for entry in reading.entries)
     again = shlex.join(["bench", "run", str(args.arm), args.run_id, *(["--host", args.host] if args.host else [])])
     return _Prepared(plan=plan, manifest=manifest, keys=keys, kept=kept, earlier=earlier, again=again)
@@ -279,11 +278,8 @@ def _host_access(home: host.Home, record: HostRecord) -> tuple[str, str, str | N
 def _check_resume(existing: store.RunReading, facts: RunFacts, step_bound: int | None) -> None:
     """Raise `Ended` (exit 3), naming each fact, when a resume of `existing` would run on another configuration than it
     began on."""
-    recorded = existing.manifest.made
-    if isinstance(recorded, RunFacts) and (
-        problems := run_rules.resume_problems(
-            recorded, existing.manifest.step_bound, facts, step_bound, run=existing.id
-        )
+    if problems := run_rules.resume_problems(
+        existing.manifest.facts, existing.manifest.step_bound, facts, step_bound, run=existing.id
     ):
         lines = [str(problem) for problem in problems]
         raise Ended(Exit.REFUSED, f"run {existing.id} began on another configuration: run it under a new id", lines)
@@ -293,7 +289,7 @@ def _existing_run(root: Path, run_id: str) -> store.RunReading | None:
     """Run `run_id` as it stands, where it has a manifest; None for a new run.
 
     Raises:
-        Ended: a round grades or blinds the run, or it was imported: neither is ever written again (exit 3). Or a
+        Ended: a round grades or blinds the run, so it is never written again (exit 3). Or a
             findings file of it does not parse (exit 1): what that attempt spent and how it ended are unknown, so the
             run cannot count its budget or say what it owes.
         store.StoreError, FormatError: as `store.read_run` raises them, but for a run that is not there; FormatError
@@ -307,8 +303,6 @@ def _existing_run(root: Path, run_id: str) -> store.RunReading | None:
     if not (store.run_path(root, run_id) / store.MANIFEST_FILE).is_file():
         return None
     existing = store.read_run(root, run_id)
-    if isinstance(existing.manifest.made, KitImport):
-        raise Ended(Exit.REFUSED, f"run {run_id} was imported from a kit: run the arm under a new id")
     if existing.problems:
         lines = [str(problem) for problem in existing.problems]
         raise Ended(
@@ -447,9 +441,7 @@ def _check_kept_briefs(
     The brief is the role's input beside what the host serves, so one run never mixes two: a change to this tool's
     brief shapes, or to an item's text in its set, would otherwise go unseen. Each item is rendered at the checkout the
     run gave it, on the host the run began on."""
-    recorded = existing.manifest.made
-    assert isinstance(recorded, RunFacts)  # `_existing_run` refuses an imported run
-    work = host_home(loaded, recorded.host).path / "work" / existing.id
+    work = host_home(loaded, existing.manifest.facts.host).path / "work" / existing.id
     problems = [
         Problem(
             rule="brief-differs", where=entry.key, detail="its prompt.md is not its brief as this tool renders it now"

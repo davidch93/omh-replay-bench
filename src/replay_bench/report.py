@@ -24,7 +24,6 @@ from replay_bench.domain.model import (
     Calibration,
     Finding,
     Grade,
-    KitImport,
     MatcherRecord,
     RunFacts,
     Sample,
@@ -62,17 +61,17 @@ class RunScore:
 
     run: str
     round: str
-    graded: KitImport | Applied
+    graded: Applied
     sets: tuple[tuple[ReadSet, Score], ...]
     pooled: Score | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SideRun:
-    """A run on one side of a comparison, and the facts it ran on: None for a run imported from a kit."""
+    """A run on one side of a comparison, and the facts it ran on."""
 
     id: str
-    facts: RunFacts | None
+    facts: RunFacts
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -92,7 +91,7 @@ class RunComparison:
 
 def score_lines(report: RunScore) -> list[str]:
     lines = [f"run {report.run}, round {report.round}: {_graded(report.graded)}"]
-    if isinstance(report.graded, Applied) and report.graded.provisional:
+    if report.graded.provisional:
         lines.append(PROVISIONAL)
     for read, score in report.sets:
         lines += _score_lines(f"set {read.id}", score, _content(read))
@@ -107,7 +106,7 @@ def score_json(report: RunScore) -> Json:
         "run": report.run,
         "round": report.round,
         "graded": _graded_json(report.graded),
-        "provisional": isinstance(report.graded, Applied) and report.graded.provisional,
+        "provisional": report.graded.provisional,
         "sets": [_read_json(read) | {"score": _score_json(score)} for read, score in report.sets],
         "pooled": None if report.pooled is None else _score_json(report.pooled),
     }
@@ -481,16 +480,12 @@ def _rate(part: int, whole: int) -> str:
     return f"{part / whole:.1%}" if whole else "n/a"
 
 
-def _graded(graded: KitImport | Applied) -> str:
-    if isinstance(graded, KitImport):
-        return f"grades imported from {graded.source} on {graded.imported}"
+def _graded(graded: Applied) -> str:
     applied = f"grades applied on {graded.applied} from matchers {', '.join(graded.matchers)}"
     return f"{applied}, {graded.settled} of their disputes settled" if graded.settled else applied
 
 
-def _graded_json(graded: KitImport | Applied) -> Json:
-    if isinstance(graded, KitImport):
-        return {"source": graded.source, "imported": graded.imported.isoformat()}
+def _graded_json(graded: Applied) -> Json:
     return {
         "matchers": list(graded.matchers),
         "applied": graded.applied.isoformat(),
@@ -542,9 +537,7 @@ def _named(side: Sequence[SideRun]) -> str:
     return ",".join(run.id for run in side)
 
 
-def _made(facts: RunFacts | None) -> str:
-    if facts is None:
-        return "imported"
+def _made(facts: RunFacts) -> str:
     system = facts.system_sha256[:12] if facts.system_sha256 else "none"
     return f"model {facts.model or 'none'}, system {system}"
 
@@ -657,9 +650,8 @@ def _side_runs_json(report: RunComparison) -> Json:
         side: [
             {
                 "id": run.id,
-                "made": "imported" if run.facts is None else "ran",
-                "model": None if run.facts is None else run.facts.model,
-                "system_sha256": None if run.facts is None else run.facts.system_sha256,
+                "model": run.facts.model,
+                "system_sha256": run.facts.system_sha256,
                 "strict": {"defects": strict.run_defects, "hits": hit},
             }
             for run, hit in zip(named, hits, strict=True)

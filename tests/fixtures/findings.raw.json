@@ -1,4 +1,5 @@
 {
+  "outcome": "unparsed",
   "raw": "I read parse.py and found nothing that drops a line.",
   "cost_usd": 0.42,
   "tokens_in": 51200,

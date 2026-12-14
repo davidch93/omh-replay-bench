@@ -19,7 +19,7 @@ from replay_bench import cli, config
 from replay_bench.adapters import proc
 from replay_bench.roles import reviewer
 
-from support import ARM, PLANTED_KEY, Kit, Machine, bench, fakes, git
+from support import ARM, PLANTED_KEY, Kit, Machine, bench, fakes, git, seed_set
 
 KEYS = ("widgets-1", "widgets-2")
 GONE_WITHIN_S = 10.0
@@ -32,7 +32,7 @@ def up(machine: Machine, kit: Kit) -> Iterator[Machine]:
     host of the test started is stopped at its end, so no fake outlives a failing test."""
     for key in KEYS:
         kit.item(key, [kit.defect("D1")])
-    assert bench("sets", "import", "verifier-replay", kit.path, "first") == cli.Exit.OK
+    seed_set(kit)
     assert bench("host", "up", machine.arm) == cli.Exit.OK
     yield machine
     for pid in fakes(machine.root):
@@ -390,7 +390,7 @@ def test_a_brief_that_would_name_another_field_repo_stops_the_run_before_any_ite
     doc = json.loads(item.read_text(encoding="utf-8"))
     doc["quests"][0]["done_claim"] += f" See {up.field_root}/other-repo/a.py."
     item.write_text(json.dumps(doc), encoding="utf-8")
-    assert bench("sets", "import", "verifier-replay", kit.path, "second") == cli.Exit.OK
+    seed_set(kit, "second")
 
     assert bench("run", up.arm, "r1", "--set", "second") == cli.Exit.FOUND
     assert calls(up) == []

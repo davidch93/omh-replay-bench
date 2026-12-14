@@ -105,7 +105,7 @@ def test_labels_parse(document: Load) -> None:
     assert labels.no_defect_reason is None
 
 
-def test_findings_parse_in_the_findings_form_as_ok(document: Load) -> None:
+def test_findings_of_an_ok_item_parse(document: Load) -> None:
     findings = parse.parse_findings(document("findings.json"), PATH)
 
     assert findings.outcome == "ok"
@@ -125,7 +125,7 @@ def test_findings_parse_in_the_findings_form_as_ok(document: Load) -> None:
     )
 
 
-def test_findings_parse_in_the_raw_form_as_unparsed(document: Load) -> None:
+def test_findings_of_an_unparsed_item_keep_its_raw_reply(document: Load) -> None:
     findings = parse.parse_findings(document("findings.raw.json"), PATH)
 
     assert (findings.outcome, findings.findings) == ("unparsed", None)
@@ -310,6 +310,16 @@ def test_an_outcome_that_contradicts_the_files_form_is_refused(document: Load, n
     assert refused.value.field == "outcome"
 
 
+def test_findings_that_record_no_outcome_are_refused(document: Load) -> None:
+    findings = document("findings.json")
+    del findings["outcome"]
+
+    with pytest.raises(parse.FormatError) as refused:
+        parse.parse_findings(findings, PATH)
+
+    assert refused.value.field == "outcome"
+
+
 @pytest.mark.parametrize("name", DOCUMENTS)
 def test_a_newer_schema_version_is_refused(document: Load, name: str) -> None:
     with pytest.raises(parse.FormatError) as refused:
@@ -428,41 +438,6 @@ def test_a_recorded_list_cost_parses_beside_the_booked_one(document: Load) -> No
     assert (findings.cost_usd, findings.list_cost_usd) == (0.42, 1.5)
 
 
-MANIFEST: dict[str, Any] = {
-    "schema_version": 1,
-    "sets": [{"id": "first", "content_hash": "a" * 64}],
-    "imported": {"source": "/kits/runs/gpt", "imported": "2026-11-29"},
-    "step_bound": 50,
-}
-
-
-def test_a_run_manifest_parses() -> None:
-    assert parse.parse_run_manifest(MANIFEST, PATH) == model.RunManifest(
-        sets=(model.RunSet(id="first", content_hash="a" * 64),),
-        made=model.KitImport(source="/kits/runs/gpt", imported=date(2026, 11, 29)),
-        step_bound=50,
-    )
-
-
-@pytest.mark.parametrize(
-    ("change", "names"),
-    [
-        ({"sets": []}, "sets: must name at least one set"),
-        ({"sets": [{"id": "first", "content_hash": "a" * 64}] * 2}, "sets[1].id: 'first' is defined twice"),
-        ({"imported": {"source": "/kits", "imported": "20261129"}}, "imported.imported: '20261129' is not a date"),
-        ({"imported": {"source": "/kits", "imported": "2026-02-30"}}, "imported.imported: '2026-02-30' is not a date"),
-        ({"step_bound": 0}, "step_bound: must be 1 or more, not 0"),
-        ({"arm": "shipped"}, "arm: unknown key"),
-    ],
-    ids=["no-set", "set-twice", "date-shape", "no-such-day", "bound", "key"],
-)
-def test_an_unusable_run_manifest_is_refused_naming_the_field(change: dict[str, Any], names: str) -> None:
-    with pytest.raises(parse.FormatError) as refused:
-        parse.parse_run_manifest(MANIFEST | change, PATH)
-
-    assert str(refused.value).startswith(f"{PATH}: {names}")
-
-
 RAN: dict[str, Any] = {
     "arm": "/arms/shipped.toml",
     "arm_sha256": "b" * 64,
@@ -478,41 +453,52 @@ RAN: dict[str, Any] = {
     "tool_commit": None,
     "started": "2026-11-29",
 }
+MANIFEST: dict[str, Any] = {
+    "schema_version": 1,
+    "sets": [{"id": "first", "content_hash": "a" * 64}],
+    "ran": RAN,
+    "step_bound": 50,
+}
 
 
-def test_the_manifest_of_a_run_bench_run_ran_parses() -> None:
-    value = {key: held for key, held in MANIFEST.items() if key != "imported"} | {"ran": RAN}
-
-    assert parse.parse_run_manifest(value, PATH).made == model.RunFacts(
-        arm="/arms/shipped.toml",
-        arm_sha256="b" * 64,
-        role="reviewer",
-        brief="briefed",
-        host="shipped",
-        opencode="2.4.2",
-        omh=model.OmhRelease(version="4.9.0"),
-        config_sha256="c" * 64,
-        agent="reviewer",
-        model="provider-a/model-b#high",
-        system_sha256="d" * 64,
-        tool_commit=None,
-        started=date(2026, 11, 29),
+def test_a_run_manifest_parses() -> None:
+    assert parse.parse_run_manifest(MANIFEST, PATH) == model.RunManifest(
+        sets=(model.RunSet(id="first", content_hash="a" * 64),),
+        facts=model.RunFacts(
+            arm="/arms/shipped.toml",
+            arm_sha256="b" * 64,
+            role="reviewer",
+            brief="briefed",
+            host="shipped",
+            opencode="2.4.2",
+            omh=model.OmhRelease(version="4.9.0"),
+            config_sha256="c" * 64,
+            agent="reviewer",
+            model="provider-a/model-b#high",
+            system_sha256="d" * 64,
+            tool_commit=None,
+            started=date(2026, 11, 29),
+        ),
+        step_bound=50,
     )
 
 
 @pytest.mark.parametrize(
     ("change", "names"),
     [
-        ({"ran": RAN}, "must hold exactly one of imported and ran"),
-        ({"imported": None, "ran": RAN | {"brief": "terse"}}, "ran.brief: 'terse' is not one of"),
-        (
-            {"imported": None, "ran": {key: held for key, held in RAN.items() if key != "model"}},
-            "ran.model: is required",
-        ),
+        ({"sets": []}, "sets: must name at least one set"),
+        ({"sets": [{"id": "first", "content_hash": "a" * 64}] * 2}, "sets[1].id: 'first' is defined twice"),
+        ({"step_bound": 0}, "step_bound: must be 1 or more, not 0"),
+        ({"arm": "shipped"}, "arm: unknown key"),
+        ({"ran": None}, "ran: is required"),
+        ({"imported": {"source": "/kits/runs/gpt", "imported": "2026-11-29"}}, "imported: unknown key"),
+        ({"ran": RAN | {"brief": "terse"}}, "ran.brief: 'terse' is not one of"),
+        ({"ran": {key: held for key, held in RAN.items() if key != "model"}}, "ran.model: is required"),
+        ({"ran": RAN | {"started": "2026-02-30"}}, "ran.started: '2026-02-30' is not a date"),
     ],
-    ids=["both", "brief", "model-left-out"],
+    ids=["no-set", "set-twice", "bound", "key", "no-facts", "kit-import", "brief", "model-left-out", "no-such-day"],
 )
-def test_an_unusable_ran_manifest_is_refused_naming_the_field(change: dict[str, Any], names: str) -> None:
+def test_an_unusable_run_manifest_is_refused_naming_the_field(change: dict[str, Any], names: str) -> None:
     value = {key: held for key, held in (MANIFEST | change).items() if held is not None}
     with pytest.raises(parse.FormatError) as refused:
         parse.parse_run_manifest(value, PATH)
@@ -556,30 +542,24 @@ def test_an_event_whose_cost_is_not_a_number_is_refused() -> None:
 
 
 def test_a_rounds_grades_record_parses() -> None:
-    value = {"imported": {"source": "/kits/runs/gpt", "imported": "2026-11-29"}}
-
-    assert parse.parse_grades_info(value, PATH) == model.GradesInfo(
-        made=model.KitImport(source="/kits/runs/gpt", imported=date(2026, 11, 29))
-    )
-
-
-def test_applied_grades_record_parses() -> None:
     value = {"applied": {"matchers": ["m1", "m2"], "applied": "2026-11-29", "settled": 2, "unsettled": 1}}
 
-    info = parse.parse_grades_info(value, PATH)
+    applied = parse.parse_grades_info(value, PATH)
 
-    assert info == model.GradesInfo(
-        made=model.Applied(matchers=("m1", "m2"), applied=date(2026, 11, 29), settled=2, unsettled=1)
-    )
-    assert isinstance(info.made, model.Applied) and info.made.provisional
+    assert applied == model.Applied(matchers=("m1", "m2"), applied=date(2026, 11, 29), settled=2, unsettled=1)
+    assert applied.provisional
 
 
-def test_a_grades_record_of_neither_or_both_kinds_is_refused() -> None:
-    imported = {"source": "/kits/runs/gpt", "imported": "2026-11-29"}
-    applied = {"matchers": ["m1", "m2"], "applied": "2026-11-29", "settled": 0, "unsettled": 0}
-    for value in ({}, {"imported": imported, "applied": applied}):
-        with pytest.raises(parse.FormatError, match="exactly one of imported and applied"):
-            parse.parse_grades_info(value, PATH)
+@pytest.mark.parametrize(
+    ("value", "names"),
+    [({}, "applied: is required"), ({"imported": {"source": "/kits", "imported": "2026-11-29"}}, "imported: unknown")],
+    ids=["neither", "kit-import"],
+)
+def test_a_grades_record_that_was_not_applied_is_refused(value: dict[str, Any], names: str) -> None:
+    with pytest.raises(parse.FormatError) as refused:
+        parse.parse_grades_info(value, PATH)
+
+    assert str(refused.value).startswith(f"{PATH}: {names}")
 
 
 ROUND = {
