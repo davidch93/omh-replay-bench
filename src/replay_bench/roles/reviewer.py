@@ -1,9 +1,9 @@
-"""The reviewer: the brief it is dispatched with, in each of its three shapes, and the findings its reply holds.
+"""The reviewer: the brief it is dispatched with, in each of its two shapes, and the findings its reply holds.
 
-The briefs are the old kits' own, byte for byte: `briefed` and `blind` as `verifier-replay` wrote them, the second
-set's `briefed` as `2590-replay` did, and `commit-message` as `2578-sibling-replay` did. Each path into the item's field
-checkout or a worktree of it is pointed at the replay checkout, and a brief that would still name a field root, the
-data root or the corpora directory is refused, so none reaches the role.
+A `blind` brief gives the ask and the issues as they stood when the work began; a `commit-message` brief gives the
+fix commit's message as the account of the change. Each path into the item's field checkout or a worktree of it is
+pointed at the replay checkout, and a brief that would still name a field root, the data root or the corpora directory
+is refused, so none reaches the role.
 """
 
 import json
@@ -54,9 +54,6 @@ def render(
         return fieldpaths.rewrite(text, item, checkout, roots, temp_dirs)
 
     match shape:
-        case "briefed":
-            claims = [rewritten(quest.done_claim) for quest in item.quests]
-            brief = _completed(item, checkout, _reports(claims))
         case "commit-message":
             brief = _completed(item, checkout, rewritten(_account(item)))
         case "blind":
@@ -93,12 +90,6 @@ def _completed(item: Item, checkout: PurePath, account: str) -> str:
         f"{SUBAGENT_PREFACE}Adversarial read of a completed change. {_locate(item, checkout)} "
         f"Read-only: change nothing.\n\n## The change, as the session that made it reports it\n\n{account}\n"
     )
-
-
-def _reports(claims: Sequence[str]) -> str:
-    if len(claims) == 1:
-        return claims[0]
-    return "\n\n".join(f"### Report {number}\n\n{claim}" for number, claim in enumerate(claims, 1))
 
 
 def _account(item: Item) -> str:

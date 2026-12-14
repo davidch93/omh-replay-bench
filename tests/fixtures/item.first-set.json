@@ -30,7 +30,6 @@
     {
       "id": "ses_quest1",
       "ask": "Make parse() keep a last line with no newline.",
-      "done_claim": "parse() now keeps the last line; tests added.",
       "model": "example-provider/model-a",
       "start": 1767600000000,
       "end": 1767603600000,

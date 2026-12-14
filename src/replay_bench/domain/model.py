@@ -41,9 +41,8 @@ type Outcome = Literal["ok", "unparsed", "contaminated", "timeout", "infra", "ab
 scored. `contaminated`: a reply that would have been scored, from a role that reached its item's own field repo, which
 holds the fix the item is keyed on."""
 type Role = Literal["reviewer"]
-type BriefShape = Literal["briefed", "blind", "commit-message"]
-"""What a role is told about the change. The reviewer's: the quests' done claims, the ask and issues alone, or a fix
-commit's message."""
+type BriefShape = Literal["blind", "commit-message"]
+"""What a role is told about the change. The reviewer's: the ask and issues alone, or a fix commit's message."""
 type AttemptOutcome = Literal["accepted", "rejected", "failed"]
 """How one headless matcher session on one bundle ended: its verdict kept, its verdict refused by the checks, or no
 verdict at all."""
@@ -69,9 +68,7 @@ SETTLED_BY: tuple[SettledBy, ...] = get_args(SettledBy.__value__)
 
 ROLE_AGENTS: Mapping[Role, str] = MappingProxyType({"reviewer": "reviewer"})
 """The host agent each role runs as: the agent a model pin applies to, and the one `bench host check` reads."""
-ROLE_SHAPES: Mapping[Role, tuple[BriefShape, ...]] = MappingProxyType(
-    {"reviewer": ("briefed", "blind", "commit-message")}
-)
+ROLE_SHAPES: Mapping[Role, tuple[BriefShape, ...]] = MappingProxyType({"reviewer": ("blind", "commit-message")})
 """The brief shapes each role can be given: an arm names one of its role's."""
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
@@ -82,11 +79,10 @@ type Spot = tuple[str, str, str]
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Quest:
-    """One OMH quest the item replays: the user's `ask` and the orchestrator's closing `done_claim`."""
+    """One quest the item replays: the user's `ask`."""
 
     id: str
     ask: str
-    done_claim: str
     model: str | None = None
     """The quest's model. Only the first set records it."""
     later_user_messages: tuple[str, ...] = ()

@@ -26,7 +26,7 @@ from replay_bench.domain.parse import FormatError, parse_host_base, parse_served
 ARM = Arm(
     name="example",
     role="reviewer",
-    brief="briefed",
+    brief="blind",
     opencode="2.4.2",
     omh=OmhRelease(version="4.9.0"),
     limits=Limits(timeout_s=60, budget_usd=1),

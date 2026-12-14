@@ -214,7 +214,7 @@ def test_field_roots_prices_and_zero_booked_providers_read_into_typed_values(tmp
 ARM = """\
 name = "shipped-4.9.0"
 role = "reviewer"
-brief = "briefed"
+brief = "blind"
 
 [host]
 opencode = "2.4.2"
@@ -251,7 +251,7 @@ def test_an_arm_reads_into_its_typed_values_with_defaults_for_what_it_leaves_out
     assert config.load_arm(write_arm(tmp_path, pinned)) == Arm(
         name="shipped-4.9.0",
         role="reviewer",
-        brief="briefed",
+        brief="blind",
         opencode="2.4.2",
         omh=OmhRelease(version="4.9.0"),
         limits=Limits(timeout_s=1800, budget_usd=40, jobs=1),
@@ -282,7 +282,8 @@ def test_an_arms_omh_options_read_as_the_plugin_entry_passes_them(tmp_path: Path
         (("budget_usd = 40", "budget_usd = 40\nrepeat = 3"), "limits.repeat: unknown key"),
         (("timeout_s = 1800", "timeout_s = inf"), "limits.timeout_s: must be a finite number, not inf"),
         (('role = "reviewer"', 'role = "verifier"'), "role: 'verifier' is not one of reviewer"),
-        (('brief = "briefed"', 'brief = "terse"'), "brief: 'terse' is not one of briefed, blind, commit-message"),
+        (('brief = "blind"', 'brief = "terse"'), "brief: 'terse' is not one of blind, commit-message"),
+        (('brief = "blind"', 'brief = "briefed"'), "brief: 'briefed' is not one of blind, commit-message"),
         (('name = "shipped-4.9.0"', 'name = "runs/x"'), "name: 'runs/x' is not a name of letters"),
         (('opencode = "2.4.2"', 'opencode = "v2.4.2"'), "host.opencode: 'v2.4.2' is not a version"),
         (('release = "4.9.0"', 'release = "latest"'), "omh.release: 'latest' is not a version"),
@@ -307,6 +308,7 @@ def test_an_arms_omh_options_read_as_the_plugin_entry_passes_them(tmp_path: Path
         "infinite-timeout",
         "role",
         "brief",
+        "briefed",
         "name",
         "opencode-version",
         "release-version",
