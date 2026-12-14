@@ -44,9 +44,8 @@ def add(commands: Commands) -> None:
         help="check what a host serves against an arm",
         description="Ask the host's server what it serves, print it, and exit 1 if it differs from the arm: the CLI "
         "version, OMH's commit or bundle (or no plugin, for an arm with no [omh]), and the role's agent and its pinned "
-        "model. It also exits 1 when the arm "
-        "and the config's [host] base now build another opencode.jsonc than the host was built with, since OMH's "
-        "options and the overlay show in nothing the host serves.",
+        "model. It also exits 1 when the arm and the config's [host] base now build another opencode.jsonc than the "
+        "host was built with, since OMH's options and the overlay show in nothing the host serves.",
     )
     check.add_argument("name", help="the host")
     check.add_argument("--arm", type=Path, help="the arm to check against; default: the one the host was built for")

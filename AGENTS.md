@@ -7,8 +7,10 @@ purpose, update the rule in the same commit.
 
 - **What counts as field content:** the code, diffs, labels, transcripts, asks, and issue or PR bodies of a field repo.
   It lives in the data root outside this repo, and never enters a commit, an issue or a PR here, quoted or paraphrased.
-- **What the repo holds:** the engine, its docs, `config.example.toml`, `arms/example.toml`, synthetic test fixtures
-  and versioned prompts. Nothing else. An arm you run names your providers, so it lives in the data root's `arms/`.
+- **What the repo holds:** the engine, its docs, `config.example.toml`, `arms/example.toml`, synthetic test fixtures,
+  versioned prompts, and `corpus/`: the hand-written sources of the v0 sets (#2, #3). Everything in `corpus/` derives
+  from public repos, so field content still never enters the repo. Nothing else. An arm you run names your providers,
+  so it lives in the data root's `arms/`.
 - **What the guard refuses.** `field-guard` (`src/replay_bench/guard.py`, also `bench guard <path>…`) runs through
   pre-commit on every staged file and on the commit message. It reads what git records: a symlink's target path, and
   a message only down to git's scissors line. It refuses three things: an absolute home path, the corpora directory's

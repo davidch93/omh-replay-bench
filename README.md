@@ -1,21 +1,25 @@
 # omh-replay-bench
 
-Replays OMH's judging roles on frozen field inputs and scores what they find against the maintainer's own later fixes.
-It replays the `reviewer`. It replaces three forked replay kits with one tool, in which every step is
-one command: host up, run, match, score, compare, host down.
+Replays OMH's judging roles on frozen inputs and scores what they find against the maintainer's own later fixes. It
+replays the `reviewer`, on arms that each pin a commit of OMH v0 or run OpenCode alone, and every step is one command:
+host up, run, match, score, compare, host down. The engine as it last ran against OMH 4.13, with its oracle and its
+kit imports, is tagged `v4-replay`.
 
 The method:
 
 - **Inputs.** Each item is the tree at a SHA, plus the brief as it stood then.
 - **The role.** One read-only agent, run once per item.
+- **Arms.** Each arm is one configuration of OpenCode, OMH and a model. A v0 arm pins an omh commit in full; a `none`
+  arm loads no OMH, so the same items measure what OMH adds to OpenCode alone (see [Hosts](#hosts)).
 - **The answer key.** Written once from the maintainer's fixes, and reused by every arm.
 - **Scoring.** Each item is compared across arms.
 
 ## The data rule
 
-This repo holds the engine and none of the data it reads. Field content (code, diffs, labels, transcripts, asks, issue
-bodies) lives in a data root outside the repo, named by your config. It never enters a commit, an issue or a pull
-request here.
+This repo holds the engine and none of the field data it reads. Field content (code, diffs, labels, transcripts, asks,
+issue bodies) lives in a data root outside the repo, named by your config. It never enters a commit, an issue or a
+pull request here. The repo's `corpus/` holds only the hand-written sources of the v0 sets, each derived from a public
+repo.
 
 The `field-guard` hooks refuse a staged file or a commit message that carries an absolute home path, the corpora
 directory's name, or a pattern from your config's `[guard] patterns`. The patterns live only in your config, so the
