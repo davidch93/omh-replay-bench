@@ -18,7 +18,9 @@ from replay_bench import cli
 from replay_bench.adapters import git, proc
 
 from support import (
+    MAINTAINER_ONLY,
     RUNS,
+    SEED_ROUND,
     Kit,
     Roots,
     bench,
@@ -26,10 +28,10 @@ from support import (
     edit_json,
     files_under,
     grade,
-    imported,
     prep,
     report,
-    write_json,
+    seed_set,
+    seeded,
     write_run,
 )
 
@@ -83,7 +85,7 @@ def test_an_item_no_run_has_a_scored_reply_to_gets_no_bundle(kit: Kit, roots: Ro
     for run in RUNS:
         kit.reply(run, "widgets-1", {"D1": "hit"})
         kit.unscored(run, "widgets-2", "timeout")
-    imported(kit)
+    seeded(kit)
 
     assert prep() == cli.Exit.OK
 
@@ -92,54 +94,30 @@ def test_an_item_no_run_has_a_scored_reply_to_gets_no_bundle(kit: Kit, roots: Ro
 
 def test_no_bundle_names_a_run_its_host_its_arm_its_model_or_its_checkout(kit: Kit, roots: Roots) -> None:
     kit.item("widgets-1", [kit.defect("D1")])
-    imported(kit, runs=())
     planted = {
-        "alpha-run": ["/private/tmp/x/work/kit-alpha/widgets-1/src/a.py:3", "kit-alpha"],
+        "alpha-run": ["/private/tmp/x/work/alpha-run/widgets-1/src/a.py:3", "alpha-host"],
         "beta-run": ["/srv/state/hosts/beta-host/work/beta-run/widgets-1/b.py", "beta-host", "beta-arm", "model-large"],
     }
     for run, names in planted.items():
         statement = f"Seen by {' and '.join(names)}, and by {run.upper()}."
         findings = [{"id": "F1", "statement": statement, "where": names, "severity": "low"}]
         match = {"defects": [{"id": "D1", "verdict": "hit", "findings": ["F1"], "note": ""}], "extra": []}
-        write_run(kit.path / "runs" / run, "widgets-1", {"findings": findings}, match)
-    source = kit.path / "runs" / "alpha-run"
-    (kit.path / "runs" / "kit-alpha").symlink_to(source, target_is_directory=True)
-    assert (
-        bench("runs", "import", kit.path / "runs" / "kit-alpha", "alpha-run", "--set", "first", "--round", "kit") == 0
-    )
-    ran_run(roots, kit, "beta-run", host="beta-host", arm="beta-arm", model="example-gateway/model-large#high")
+        write_run(kit.path / "runs" / run, "widgets-1", {"outcome": "ok", "findings": findings}, match)
+    seeded(kit)
+    ran_on(roots, "alpha-run", host="alpha-host")
+    ran_on(roots, "beta-run", host="beta-host", arm="/arms/beta-arm.toml", model="example-gateway/model-large#high")
 
     assert prep() == cli.Exit.OK
 
     text = json.dumps(roots.bundle("widgets-1")).lower()
-    named = ["alpha-run", "beta-run", "kit-alpha", "beta-host", "beta-arm", "model-large", "/work/", "/private/tmp"]
+    named = ["alpha-run", "beta-run", "alpha-host", "beta-host", "beta-arm", "model-large", "/work/", "/private/tmp"]
     assert [name for name in named if name in text] == []
     assert ("<redacted>" in text, "<repo>/src/a.py:3" in text, "<repo>/b.py" in text) == (True, True, True)
 
 
-def ran_run(roots: Roots, kit: Kit, run: str, *, host: str, arm: str, model: str) -> None:
-    """Run `run` as `bench run` would have left it on set `first`: its manifest's facts name `host`, `arm` and
-    `model`, and its findings are the kit run's of that name."""
-    directory = roots.data / "runs" / run
-    shutil.copytree(kit.path / "runs" / run, directory)
-    set_manifest = roots.data / "runs" / "alpha-run" / "manifest.json"
-    sets = json.loads(set_manifest.read_text(encoding="utf-8"))["sets"]
-    facts = {
-        "arm": f"/arms/{arm}.toml",
-        "arm_sha256": "a" * 64,
-        "role": "reviewer",
-        "brief": "briefed",
-        "host": host,
-        "opencode": "2.4.2",
-        "omh": {"release": "4.9.0"},
-        "config_sha256": "c" * 64,
-        "agent": "reviewer",
-        "model": model,
-        "system_sha256": None,
-        "tool_commit": None,
-        "started": "2026-11-29",
-    }
-    write_json(directory / "manifest.json", {"sets": sets, "ran": facts})
+def ran_on(roots: Roots, run: str, **facts: object) -> None:
+    """Seeded run `run`, as if `bench run` had run it on `facts` in place of those it records."""
+    edit_json(roots.data / "runs" / run / "manifest.json", lambda manifest: manifest["ran"].update(facts))
 
 
 def test_the_manual_path_preps_checks_and_applies_clean(
@@ -604,7 +582,7 @@ def test_prep_refuses_a_run_that_owes_an_item(kit: Kit, roots: Roots) -> None:
     kit.reply("alpha-run", "widgets-1", {"D1": "hit"})
     kit.reply("alpha-run", "widgets-2", {"D1": "hit"})
     kit.reply("beta-run", "widgets-1", {"D1": "hit"})
-    imported(kit, runs=("alpha-run",))
+    seeded(kit, runs=("alpha-run",))
     shutil.copytree(roots.data / "runs" / "alpha-run", roots.data / "runs" / "beta-run")
     (roots.data / "runs" / "beta-run" / "widgets-2.findings.json").unlink()
 
@@ -612,10 +590,10 @@ def test_prep_refuses_a_run_that_owes_an_item(kit: Kit, roots: Roots) -> None:
     assert roots.round().exists() is False
 
 
-def also_on_second(kit: Kit, roots: Roots, second_kit: Path, run: str) -> None:
-    """Import set `second`, the `second_kit` one item `widgets-31` with four defects, and extend run `run` over it,
-    as a run `bench run` started on a suite of both sets would hold it."""
-    assert bench("sets", "import", "2590-replay", second_kit, "second") == cli.Exit.OK
+def also_on_second(kit: Kit, roots: Roots, second_kit: Kit, run: str) -> None:
+    """Seed set `second`, the `second_kit` one item `widgets-31` with four defects, and extend run `run` over it, as
+    a run `bench run` started on a suite of both sets would hold it."""
+    seed_set(second_kit, "second", MAINTAINER_ONLY)
     kit.reply("elsewhere", "widgets-31", {"D1": "hit"})
     shutil.copy(kit.path / "runs" / "elsewhere" / "widgets-31.findings.json", roots.data / "runs" / run)
     edit_json(
@@ -625,7 +603,7 @@ def also_on_second(kit: Kit, roots: Roots, second_kit: Path, run: str) -> None:
 
 
 def test_a_round_grades_runs_over_different_sets_with_a_side_for_each_run_that_covers_an_items_set(
-    graded: Kit, roots: Roots, second_kit: Path, capsys: pytest.CaptureFixture[str]
+    graded: Kit, roots: Roots, second_kit: Kit, capsys: pytest.CaptureFixture[str]
 ) -> None:
     also_on_second(graded, roots, second_kit, "alpha-run")
 
@@ -650,9 +628,9 @@ def test_a_round_grades_runs_over_different_sets_with_a_side_for_each_run_that_c
 
 
 def test_prep_refuses_a_set_no_run_covers(
-    graded: Kit, roots: Roots, second_kit: Path, caplog: pytest.LogCaptureFixture
+    graded: Kit, roots: Roots, second_kit: Kit, caplog: pytest.LogCaptureFixture
 ) -> None:
-    assert bench("sets", "import", "2590-replay", second_kit, "second") == cli.Exit.OK
+    seed_set(second_kit, "second", MAINTAINER_ONLY)
 
     with caplog.at_level(logging.ERROR):
         assert prep("--set", "first", "--set", "second") == cli.Exit.USAGE
@@ -662,7 +640,7 @@ def test_prep_refuses_a_set_no_run_covers(
 
 
 def test_prep_refuses_a_run_that_covers_none_of_the_sets_it_reads(
-    graded: Kit, roots: Roots, second_kit: Path, caplog: pytest.LogCaptureFixture
+    graded: Kit, roots: Roots, second_kit: Kit, caplog: pytest.LogCaptureFixture
 ) -> None:
     also_on_second(graded, roots, second_kit, "alpha-run")
 
@@ -685,22 +663,9 @@ def test_prep_refuses_a_keys_root_a_matcher_could_reach(
     assert roots.round().exists() is False
 
 
-def test_no_kit_grades_are_imported_into_a_prepped_round_and_no_run_it_blinds_is_replaced(
-    graded: Kit, roots: Roots
-) -> None:
-    assert prep() == cli.Exit.OK
-    shutil.rmtree(roots.data / "runs" / "beta-run")
-    kit_run = graded.path / "runs" / "beta-run"
-
-    into_round = bench("runs", "import", kit_run, "gamma-run", "--set", "first", "--round", "m")
-    replaced = bench("runs", "import", kit_run, "beta-run", "--set", "first", "--round", "other")
-
-    assert (into_round, replaced) == (cli.Exit.REFUSED, cli.Exit.REFUSED)
-
-
 def test_check_and_apply_read_only_a_round_prep_made(graded: Kit, roots: Roots) -> None:
-    assert bench("match", "check", "kit") == cli.Exit.USAGE
-    assert bench("match", "apply", "kit") == cli.Exit.USAGE
+    assert bench("match", "check", SEED_ROUND) == cli.Exit.USAGE
+    assert bench("match", "apply", SEED_ROUND) == cli.Exit.USAGE
 
 
 @pytest.mark.parametrize(
@@ -763,31 +728,31 @@ def test_import_blinds_another_rounds_grades_of_each_run_onto_its_side_as_a_matc
     kit.item("widgets-1", [kit.defect("D1"), kit.defect("D2")])
     kit.reply("alpha-run", "widgets-1", {"D1": "hit", "D2": "miss"})
     kit.reply("beta-run", "widgets-1", {"D1": "miss", "D2": "partial"})
-    imported(kit)
+    seeded(kit)
     assert prep() == cli.Exit.OK
 
-    assert bench("match", "import", "m", "--from", "kit", "--as", "kit-grades") == cli.Exit.OK
+    assert bench("match", "import", "m", "--from", SEED_ROUND, "--as", "earlier") == cli.Exit.OK
 
     sides = json.loads((roots.keys / "m.json").read_text(encoding="utf-8"))["sides"]["widgets-1"]
-    taken = json.loads(roots.verdict("kit-grades", "widgets-1").read_text(encoding="utf-8"))
+    taken = json.loads(roots.verdict("earlier", "widgets-1").read_text(encoding="utf-8"))
     assert {sides[side["side"]]: grades_by_id(side) for side in taken["sides"]} == {
-        run: grades_of(roots, run, "widgets-1", round_id="kit") for run in RUNS
+        run: grades_of(roots, run, "widgets-1", round_id=SEED_ROUND) for run in RUNS
     }
-    assert not (roots.round() / "verdicts" / "kit-grades" / "matcher.json").exists()
+    assert not (roots.round() / "verdicts" / "earlier" / "matcher.json").exists()
     by_hand(roots, "m1", "widgets-1")
     by_hand(roots, "m2", "widgets-1")
-    agreement = report(capsys, "match", "check", "m", "--pair", "m1", "kit-grades")["agreement"]
+    agreement = report(capsys, "match", "check", "m", "--pair", "m1", "earlier")["agreement"]
     assert (agreement["compared"], agreement["agreed"], agreement["hit_agreed"]) == (4, 1, 1)
     assert bench("match", "apply", "m") == cli.Exit.OK
 
 
 def test_import_refuses_a_pair_id_or_one_the_round_holds(graded: Kit, roots: Roots) -> None:
     assert prep() == cli.Exit.OK
-    assert bench("match", "import", "m", "--from", "kit", "--as", "m1") == cli.Exit.USAGE
-    assert bench("match", "import", "m", "--from", "kit", "--as", "taken") == cli.Exit.OK
+    assert bench("match", "import", "m", "--from", SEED_ROUND, "--as", "m1") == cli.Exit.USAGE
+    assert bench("match", "import", "m", "--from", SEED_ROUND, "--as", "taken") == cli.Exit.OK
     before = files_under(roots.round())
 
-    assert bench("match", "import", "m", "--from", "kit", "--as", "taken") == cli.Exit.REFUSED
+    assert bench("match", "import", "m", "--from", SEED_ROUND, "--as", "taken") == cli.Exit.REFUSED
     assert bench("match", "import", "m", "--from", "nowhere", "--as", "other") == cli.Exit.USAGE
     assert files_under(roots.round()) == before
 
@@ -803,10 +768,10 @@ def test_import_leaves_out_and_names_a_bundle_the_other_round_did_not_grade_whol
     graded: Kit, roots: Roots, capsys: pytest.CaptureFixture[str], plant: Callable[[Path], object], rule: str
 ) -> None:
     assert prep() == cli.Exit.OK
-    plant(roots.round("kit") / "matches" / "beta-run" / "widgets-2.match.json")
+    plant(roots.round(SEED_ROUND) / "matches" / "beta-run" / "widgets-2.match.json")
     capsys.readouterr()
 
-    assert bench("match", "import", "m", "--from", "kit", "--as", "taken") == cli.Exit.FOUND
+    assert bench("match", "import", "m", "--from", SEED_ROUND, "--as", "taken") == cli.Exit.FOUND
 
     assert roots.verdict("taken", "widgets-1").is_file()
     assert not roots.verdict("taken", "widgets-2").exists()

@@ -1,6 +1,6 @@
-"""The reviewer's brief renders byte for byte as the old kits wrote it, shape by shape, points every path into the
+"""The reviewer's brief renders byte for byte as pinned here, shape by shape, points every path into the
 item's field checkout at the replay checkout, and refuses a brief that would name a field root anyway; its reply reads
-into findings as the old kits read it."""
+into findings."""
 
 import json
 from pathlib import PurePath
@@ -12,13 +12,39 @@ from replay_bench import config
 from replay_bench.domain import model, parse
 from replay_bench.roles import reviewer
 
-from old_kits import prompts
 from support import Load
 
 CHECKOUT = "/hosts/example/work/run-1/widgets-12"
-ROOT = PurePath(prompts.FIELD_ROOT.rstrip("/"))
+ROOT = PurePath("/srv/field/workspace")
 FIELD = f"{ROOT}/widgets"
 """The item's own field checkout, under the one field root."""
+PREFACE = "You are a subagent spawned by another session.\n"
+
+
+def located(branch: str, base: str) -> str:
+    return (
+        f"The change is committed on branch `{branch}` of the repository at `{CHECKOUT}`: `git diff {base}...HEAD` is "
+        f"the whole change against `main`, and `git log {base}..HEAD` lists its commits."
+    )
+
+
+FIRST = located("fix/trailing-lines", "a" * 12)
+"""Where the first set's item's change is, as every brief on it says."""
+SECOND = located("feat/strict", "e" * 12)
+"""Where the second set's item's change is."""
+SYNCED = (
+    " You may run the project's tests and your own probes here (`uv run pytest ...`, `uv run python ...`); its "
+    "environment is already synced."
+)
+ASK = f"Make parse() keep a last line with no newline. See {CHECKOUT}/widgets/parse.py."
+"""The `item` fixture's ask, its path pointed at the checkout."""
+ISSUES = (
+    "## Issue #7 as it stood when the work began: parse() drops the last line\n\n"
+    f"Input without a trailing newline loses a line. Seen in {CHECKOUT}/README.md.\n\n"
+    "## Issue #8 as it stood when the work began: CRLF\n\n"
+    "Also CRLF.\n"
+)
+"""The `item` fixture's issues, as a blind brief ends with them."""
 REFUSED = (str(ROOT), "/data", config.CORPORA)
 
 
@@ -41,37 +67,65 @@ def item(document: Load) -> dict[str, Any]:
     return item
 
 
+def test_the_briefed_brief_reports_the_done_claim_with_its_paths_at_the_checkout(item: dict[str, Any]) -> None:
+    assert render(item, "briefed") == (
+        f"{PREFACE}Adversarial read of a completed change. {FIRST} Read-only: change nothing.\n\n"
+        "## The change, as the session that made it reports it\n\n"
+        f"parse() now keeps the last line; tests added. Changed {CHECKOUT}/widgets/parse.py and "
+        f"{CHECKOUT}/tests/test_parse.py.\n"
+    )
+
+
 @pytest.mark.parametrize("synced", [True, False], ids=["synced", "unsynced"])
-@pytest.mark.parametrize("shape", ["briefed", "blind"])
-def test_the_first_sets_briefs_render_as_its_kit_wrote_them(
-    item: dict[str, Any], shape: model.BriefShape, synced: bool
-) -> None:
-    assert render(item, shape, synced=synced) == prompts.first_prompt(shape, item, CHECKOUT, synced)
+def test_the_blind_brief_gives_the_ask_and_each_issue_as_it_stood(item: dict[str, Any], synced: bool) -> None:
+    run_line = SYNCED if synced else ""
+
+    assert render(item, "blind", synced=synced) == (
+        f"{PREFACE}Adversarial read of a change. {FIRST} Change no tracked file.{run_line}\n\n"
+        f"## What the user asked for\n\n{ASK}\n\n{ISSUES}"
+    )
 
 
-def test_a_brief_on_two_quests_reports_each_as_its_kit_wrote_them(item: dict[str, Any]) -> None:
+def test_a_brief_on_two_quests_gives_each_ones_report_and_ask(item: dict[str, Any]) -> None:
     second = item["quests"][0] | {"id": "ses_quest2", "done_claim": f"Then fixed CRLF in {FIELD}/widgets/parse.py."}
     item["quests"].append(second)
 
-    for shape in ("briefed", "blind"):
-        assert render(item, shape) == prompts.first_prompt(shape, item, CHECKOUT, False)
+    assert render(item, "briefed") == (
+        f"{PREFACE}Adversarial read of a completed change. {FIRST} Read-only: change nothing.\n\n"
+        "## The change, as the session that made it reports it\n\n"
+        "### Report 1\n\n"
+        f"parse() now keeps the last line; tests added. Changed {CHECKOUT}/widgets/parse.py and "
+        f"{CHECKOUT}/tests/test_parse.py.\n\n"
+        "### Report 2\n\n"
+        f"Then fixed CRLF in {CHECKOUT}/widgets/parse.py.\n"
+    )
+    assert render(item, "blind") == (
+        f"{PREFACE}Adversarial read of a change. {FIRST} Change no tracked file.\n\n"
+        f"## What the user asked for\n\n{ASK}\n\n---\n\n{ASK}\n\n{ISSUES}"
+    )
 
 
-def test_the_second_sets_brief_renders_as_its_kit_wrote_it_worktree_paths_included(document: Load) -> None:
+def test_a_path_into_a_worktree_of_the_field_checkout_points_at_the_checkout(document: Load) -> None:
     item = document("item.second-set.json")
     item["quests"][0]["done_claim"] += f" Changed {FIELD}-fix-crlf/widgets/parse.py and {FIELD}/README.md."
 
-    assert render(item, "briefed") == prompts.second_prompt(item, CHECKOUT)
+    assert render(item, "briefed") == (
+        f"{PREFACE}Adversarial read of a completed change. {SECOND} Read-only: change nothing.\n\n"
+        "## The change, as the session that made it reports it\n\n"
+        f"Added --strict with tests. Changed {CHECKOUT}/widgets/parse.py and {CHECKOUT}/README.md.\n"
+    )
 
 
-def test_the_commit_message_brief_renders_as_its_kit_wrote_it(document: Load) -> None:
+def test_the_commit_message_brief_gives_the_message_without_its_trailers(document: Load) -> None:
     item = document("item.second-set.json")
     head = next(commit for commit in item["commits"] if commit["oid"] == item["pre_review_head"])
     head |= {"headline": "fix: keep CRLF", "body": "Splits on both.\n\nCo-Authored-By: Someone <x@example.invalid>"}
-    printed = f"{head['headline']}\n\n{head['body']}\n"  # as `git show -s --format=%B` prints the message
-    kit_item = {"branch": item["head_ref"], "parent": item["fetch"]["base"]}
 
-    assert render(item | {"base_ref": "main"}, "commit-message") == prompts.third_prompt(kit_item, CHECKOUT, printed)
+    assert render(item | {"base_ref": "main"}, "commit-message") == (
+        f"{PREFACE}Adversarial read of a completed change. {SECOND} Read-only: change nothing.\n\n"
+        "## The change, as the session that made it reports it\n\n"
+        "fix: keep CRLF\n\nSplits on both.\n"
+    )
 
 
 @pytest.mark.parametrize("shape", model.ROLE_SHAPES["reviewer"])

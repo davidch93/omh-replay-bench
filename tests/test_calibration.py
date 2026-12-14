@@ -15,7 +15,7 @@ import pytest
 from replay_bench import cli
 from replay_bench.adapters import git, proc
 
-from support import RUNS, Kit, Roots, bench, by_hand, edit_json, files_under, imported, prep, report
+from support import RUNS, Kit, Roots, bench, by_hand, edit_json, files_under, prep, report, seeded
 
 W1, W2 = "widgets-1", "widgets-2"
 NOTE = "NOTE-OF-A-MATCHER"
@@ -198,7 +198,7 @@ def test_agree_reads_the_calls_file_as_drawn_once_filled_in_place_whatever_a_def
     kit.item(W1, [kit.defect("D 1")])
     for run in RUNS:
         kit.reply(run, W1, {"D 1": "hit"})
-    imported(kit)
+    seeded(kit)
     assert prep() == cli.Exit.OK
     by_hand(roots, "m1", W1, {"D 1": "hit"})
     by_hand(roots, "m2", W1, {"D 1": "miss"})
@@ -232,7 +232,7 @@ def test_agree_reports_the_strict_split_apart_from_the_defects_a_strict_score_le
     kit.item(W1, [kit.defect("D1"), kit.defect("D2", ambiguous=True)])
     for run in RUNS:
         kit.reply(run, W1, {"D1": "hit", "D2": "hit"})
-    imported(kit)
+    seeded(kit)
     assert prep() == cli.Exit.OK
     by_hand(roots, "m1", W1, {"D1": "hit", "D2": "hit"})
     by_hand(roots, "m2", W1, {"D1": "partial", "D2": "partial"})
@@ -384,7 +384,7 @@ def paired(kit: Kit, roots: Roots) -> Roots:
         kit.item(key, [kit.defect(defect) for defect in defects])
         for run in RUNS:
             kit.reply(run, key, dict.fromkeys(defects, "hit"))
-    imported(kit)
+    seeded(kit)
     assert prep() == cli.Exit.OK
     planted = {
         "m1": {W1: ("miss", "miss", "hit"), W2: ("hit", "hit", "partial"), W3: ("hit", "partial", "miss")},

@@ -3,7 +3,6 @@ statistics, and the rule that a comparison reads one round. Every run here is sy
 
 import json
 import logging
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -11,19 +10,17 @@ import pytest
 
 from replay_bench import cli
 
-from support import Kit, bench, edit_json
+from support import MAINTAINER_ONLY, PIN, Kit, bench, edit_json, seed_run, seed_set
 
 SIGN_TEST_ITEMS = 13
 """Items 0 to 10 hit by A only, 11 by B only, 12 by both: a sign test over 11 against 1."""
 
 
-def imported(kit: Kit, *runs: tuple[str, str], step_bound: int | None = None) -> None:
-    """Import the kit as set `first`, then each (run, round) of it."""
-    assert bench("sets", "import", "verifier-replay", kit.path, "first") == cli.Exit.OK
-    bound = ["--step-bound", str(step_bound)] if step_bound else []
+def seed(kit: Kit, *runs: tuple[str, str], step_bound: int | None = None) -> None:
+    """Seed the kit as set `first`, then each (run, round) of it."""
+    seed_set(kit)
     for run, round_id in runs:
-        source = kit.path / "runs" / run
-        assert bench("runs", "import", source, run, "--set", "first", "--round", round_id, *bound) == cli.Exit.OK
+        seed_run(kit, run, round_id, step_bound=step_bound)
 
 
 def report(capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
@@ -50,7 +47,7 @@ def planted(kit: Kit, data_root: Path) -> Kit:
         kit.item(key, [kit.defect("D1")])
         kit.reply("a", key, {"D1": "hit" if number != 11 else "miss"})
         kit.reply("b", key, {"D1": "hit" if number >= 11 else "miss"})
-    imported(kit, ("a", "1"), ("b", "1"))
+    seed(kit, ("a", "1"), ("b", "1"))
     return kit
 
 
@@ -69,7 +66,7 @@ def test_each_defect_counts_in_the_bucket_its_sets_policy_and_calls_put_it(
         calls={"D4": "drop", "D5": "keep"},
     )
     kit.reply("gpt", "widgets-1", {"D1": "hit", "D2": "partial", "D3": "hit", "D4": "hit", "D5": "miss"})
-    imported(kit, ("gpt", "6"))
+    seed(kit, ("gpt", "6"))
 
     score = report(capsys, "score", "gpt")["sets"][0]["score"]
 
@@ -87,7 +84,7 @@ def test_an_unscored_item_is_left_out_of_recall_and_listed_by_its_outcome(
         kit.item(key, [kit.defect("D1")])
     kit.reply("gpt", "widgets-1", {"D1": "hit"})
     kit.unscored("gpt", "widgets-2", outcome)
-    imported(kit, ("gpt", "6"))
+    seed(kit, ("gpt", "6"))
 
     score = report(capsys, "score", "gpt")["sets"][0]["score"]
     printed = lines(capsys, "score", "gpt")
@@ -104,7 +101,7 @@ def test_what_an_unscored_item_spent_still_counts_in_the_cost(
         kit.item(key, [kit.defect("D1")])
     kit.reply("gpt", "widgets-1", {"D1": "hit"})
     kit.unscored("gpt", "widgets-2", "timeout")
-    imported(kit, ("gpt", "6"))
+    seed(kit, ("gpt", "6"))
 
     assert report(capsys, "score", "gpt")["sets"][0]["score"]["cost"]["booked_usd"] == pytest.approx(0.75)
 
@@ -129,7 +126,7 @@ def test_a_compare_of_one_run_a_side_prints_in_full_as_it_always_has(
     kit.item("widgets-3", [kit.defect("D1")])
     kit.reply("a", "widgets-3", {"D1": "hit"})
     kit.unscored("b", "widgets-3", "timeout")
-    imported(kit, ("a", "1"), ("b", "1"))
+    seed(kit, ("a", "1"), ("b", "1"))
 
     capsys.readouterr()
     assert bench("compare", "a", "b", "--json") == cli.Exit.OK
@@ -184,7 +181,7 @@ def test_an_item_one_run_did_not_score_is_left_out_of_the_pairing_and_its_cost(
         kit.reply("a", key, {"D1": "hit"})
     kit.reply("b", "widgets-1", {"D1": "hit"})
     kit.unscored("b", "widgets-2", outcome)
-    imported(kit, ("a", "1"), ("b", "1"))
+    seed(kit, ("a", "1"), ("b", "1"))
 
     compared = report(capsys, "compare", "a", "b")
 
@@ -210,7 +207,7 @@ def test_compare_refuses_a_round_one_run_was_not_graded_in_naming_that_runs_roun
     kit.item("widgets-1", [kit.defect("D1")])
     kit.reply("gpt", "widgets-1", {"D1": "hit"})
     kit.reply("other", "widgets-1", {"D1": "miss"})
-    imported(kit, ("gpt", "6"), ("gpt", "7"), ("other", "7"))
+    seed(kit, ("gpt", "6"), ("gpt", "7"), ("other", "7"))
 
     with caplog.at_level(logging.ERROR):
         assert bench("compare", "gpt", "other", "--round", "6") == cli.Exit.USAGE
@@ -225,7 +222,7 @@ def test_runs_that_share_one_round_compare_in_it_unasked(
     kit.item("widgets-1", [kit.defect("D1")])
     kit.reply("gpt", "widgets-1", {"D1": "hit"})
     kit.reply("other", "widgets-1", {"D1": "miss"})
-    imported(kit, ("gpt", "6"), ("gpt", "7"), ("other", "7"))
+    seed(kit, ("gpt", "6"), ("gpt", "7"), ("other", "7"))
 
     assert report(capsys, "compare", "gpt", "other")["round"] == "7"
 
@@ -235,7 +232,7 @@ def test_score_names_the_rounds_rather_than_choose_one(
 ) -> None:
     kit.item("widgets-1", [kit.defect("D1")])
     kit.reply("gpt", "widgets-1", {"D1": "hit"})
-    imported(kit, ("gpt", "6"), ("gpt", "7"))
+    seed(kit, ("gpt", "6"), ("gpt", "7"))
 
     with caplog.at_level(logging.ERROR):
         assert bench("score", "gpt") == cli.Exit.USAGE
@@ -250,7 +247,7 @@ def test_no_score_is_printed_while_a_scored_item_has_no_grades(
     for key in ("widgets-1", "widgets-2"):
         kit.item(key, [kit.defect("D1")])
         kit.reply("gpt", key, {"D1": "hit"})
-    imported(kit, ("gpt", "6"))
+    seed(kit, ("gpt", "6"))
     (data_root / "rounds" / "6" / "matches" / "gpt" / "widgets-2.match.json").unlink()
     capsys.readouterr()
 
@@ -266,7 +263,7 @@ def test_a_call_made_since_the_import_moves_the_score_and_the_report_says_so(
 ) -> None:
     kit.item("widgets-1", [kit.defect("D1"), kit.defect("D2", ambiguous=True)])
     kit.reply("gpt", "widgets-1", {"D1": "hit", "D2": "hit"})
-    imported(kit, ("gpt", "6"))
+    seed(kit, ("gpt", "6"))
     (data_root / "sets" / "first" / "calls.toml").write_text('[widgets-1]\nD2 = "keep"\n', encoding="utf-8")
 
     scored = report(capsys, "score", "gpt")
@@ -281,7 +278,7 @@ def test_the_step_bound_counts_the_items_that_took_it(
     for key, steps in (("widgets-1", 10), ("widgets-2", 4), ("widgets-3", 7)):
         kit.item(key, [kit.defect("D1")])
         kit.reply("gpt", key, {"D1": "hit"}, steps=steps)
-    imported(kit, ("gpt", "6"), step_bound=10)
+    seed(kit, ("gpt", "6"), step_bound=10)
 
     assert "  steps: median 7, max 10; at the 10-step bound 1/3" in lines(capsys, "score", "gpt")
 
@@ -293,7 +290,7 @@ def test_a_list_cost_recorded_on_some_items_says_how_many(
         kit.item(key, [kit.defect("D1")])
     kit.reply("gpt", "widgets-1", {"D1": "hit"}, list_cost_usd=1.25)
     kit.reply("gpt", "widgets-2", {"D1": "hit"})
-    imported(kit, ("gpt", "6"))
+    seed(kit, ("gpt", "6"))
 
     cost = next(line for line in lines(capsys, "score", "gpt") if line.startswith("  cost: "))
 
@@ -301,19 +298,14 @@ def test_a_list_cost_recorded_on_some_items_says_how_many(
 
 
 def test_a_run_on_two_sets_is_scored_on_each_and_pooled(
-    kit: Kit, second_kit: Path, data_root: Path, capsys: pytest.CaptureFixture[str]
+    kit: Kit, second_kit: Kit, data_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     kit.item("widgets-1", [kit.defect("D1")])
     kit.reply("gpt", "widgets-1", {"D1": "hit"})
-    imported(kit, ("gpt", "6"))
-    assert bench("sets", "import", "2590-replay", second_kit, "second") == cli.Exit.OK
-    kit.reply("more", "widgets-31", {"D1": "miss", "D2": "miss", "D3": "miss", "D4": "miss"})
-    run, grades = data_root / "runs" / "gpt", data_root / "rounds" / "6" / "matches" / "gpt"
-    shutil.copy(kit.path / "runs/more/widgets-31.findings.json", run)
-    shutil.copy(kit.path / "runs/more/widgets-31.match.json", grades)
-    edit_json(
-        run / "manifest.json", lambda manifest: manifest["sets"].append({"id": "second", "content_hash": "0" * 64})
-    )
+    kit.reply("gpt", "widgets-31", {"D1": "miss", "D2": "miss", "D3": "miss", "D4": "miss"})
+    seed_set(kit)
+    seed_set(second_kit, "second", MAINTAINER_ONLY)
+    seed_run(kit, "gpt", "6", sets=("first", "second"))
 
     scored = report(capsys, "score", "gpt")
 
@@ -326,10 +318,11 @@ def test_compare_will_not_pick_the_sets_of_runs_that_cover_different_ones(
     kit: Kit, data_root: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     kit.item("widgets-1", [kit.defect("D1")])
-    kit.reply("gpt", "widgets-1", {"D1": "hit"})
-    imported(kit, ("gpt", "6"))
-    assert bench("sets", "import", "verifier-replay", kit.path, "again") == cli.Exit.OK
-    assert bench("runs", "import", kit.path / "runs/gpt", "other", "--set", "again", "--round", "6") == cli.Exit.OK
+    for run in ("gpt", "other"):
+        kit.reply(run, "widgets-1", {"D1": "hit"})
+    seed(kit, ("gpt", "6"))
+    seed_set(kit, "again")
+    seed_run(kit, "other", "6", sets=("again",))
 
     with caplog.at_level(logging.ERROR):
         assert bench("compare", "gpt", "other") == cli.Exit.USAGE
@@ -338,12 +331,12 @@ def test_compare_will_not_pick_the_sets_of_runs_that_cover_different_ones(
 
 
 def test_score_refuses_a_set_the_run_does_not_cover(
-    kit: Kit, second_kit: Path, data_root: Path, caplog: pytest.LogCaptureFixture
+    kit: Kit, second_kit: Kit, data_root: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     kit.item("widgets-1", [kit.defect("D1")])
     kit.reply("gpt", "widgets-1", {"D1": "hit"})
-    imported(kit, ("gpt", "6"))
-    assert bench("sets", "import", "2590-replay", second_kit, "second") == cli.Exit.OK
+    seed(kit, ("gpt", "6"))
+    seed_set(second_kit, "second", MAINTAINER_ONLY)
 
     with caplog.at_level(logging.ERROR):
         assert bench("score", "gpt", "--set", "second") == cli.Exit.USAGE
@@ -360,30 +353,13 @@ POOLED_HITS = {
 """The defects runs a1, a2, b1 and b2 hit on each item. Summed, A less B is +2, +3, -3 and 0 an item: A higher on two
 items, B on one, one equal. Paired run by run (a1 with b1, a2 with b2) A would be higher five times and B three."""
 
-RAN = {
-    "arm": "/arms/example.toml",
-    "arm_sha256": "a" * 64,
-    "role": "reviewer",
-    "brief": "briefed",
-    "host": "example",
-    "opencode": "2.4.2",
-    "omh": {"release": "4.9.0"},
-    "config_sha256": "c" * 64,
-    "agent": "reviewer",
-    "model": "example-gateway/model-large#high",
-    "system_sha256": "d" * 64,
-    "tool_commit": None,
-    "started": "2026-11-29",
-}
-"""The facts a run `bench run` ran records in its manifest."""
-
 
 def ran(data_root: Path, run: str, step_bound: int = 50, **facts: object) -> None:
-    """Make imported run `run` one that `bench run` ran: its manifest records `RAN`, with `facts` in place."""
+    """Make seeded run `run` one that ran under `step_bound`, with `facts` in place of those it records."""
 
     def change(manifest: dict[str, Any]) -> None:
-        del manifest["imported"]
-        manifest |= {"ran": RAN | facts, "step_bound": step_bound}
+        manifest["ran"] |= facts
+        manifest["step_bound"] = step_bound
 
     edit_json(data_root / "runs" / run / "manifest.json", change)
 
@@ -396,7 +372,7 @@ def pooled(kit: Kit, data_root: Path) -> Kit:
         kit.item(key, [kit.defect("D1"), kit.defect("D2")])
         for run, hit in zip(runs, hits, strict=True):
             kit.reply(run, key, {defect: "hit" if defect in hit else "miss" for defect in ("D1", "D2")})
-    imported(kit, *((run, "1") for run in runs))
+    seed(kit, *((run, "1") for run in runs))
     return kit
 
 
@@ -415,11 +391,12 @@ def test_a_pooled_compare_prints_each_runs_own_strict_total_and_says_the_hits_ar
 ) -> None:
     printed = lines(capsys, "compare", "a1,a2", "b1,b2")
 
+    facts = "model example-gateway/model-large#high, system dddddddddddd"
     assert [line for line in printed if line.startswith("  run ")] == [
-        "  run a1 (A), imported: strict hits 4 of 8",
-        "  run a2 (A), imported: strict hits 3 of 8",
-        "  run b1 (B), imported: strict hits 2 of 8",
-        "  run b2 (B), imported: strict hits 3 of 8",
+        f"  run a1 (A), {facts}: strict hits 4 of 8",
+        f"  run a2 (A), {facts}: strict hits 3 of 8",
+        f"  run b1 (B), {facts}: strict hits 2 of 8",
+        f"  run b2 (B), {facts}: strict hits 3 of 8",
     ]
     assert any(
         line.startswith("  strict = lenient, 16 defects over 2 runs a side: hits A 7, B 5, summed over the runs; ")
@@ -432,27 +409,14 @@ def test_a_pooled_compare_prints_each_runs_own_strict_total_and_says_the_hits_ar
     )
 
 
-def test_an_imported_run_pools_beside_a_ran_one_and_each_is_listed_with_its_facts(
-    pooled: Kit, data_root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    ran(data_root, "a2")
-
+def test_each_pooled_run_is_listed_with_the_facts_it_ran_on(pooled: Kit, capsys: pytest.CaptureFixture[str]) -> None:
     compared = report(capsys, "compare", "a1,a2", "b1,b2")
 
     assert (compared["a"], compared["b"]) == ("a1,a2", "b1,b2")
     assert compared["runs"]["a"] == [
-        {"id": "a1", "made": "imported", "model": None, "system_sha256": None, "strict": {"defects": 8, "hits": 4}},
-        {
-            "id": "a2",
-            "made": "ran",
-            "model": "example-gateway/model-large#high",
-            "system_sha256": "d" * 64,
-            "strict": {"defects": 8, "hits": 3},
-        },
+        {"id": run, "model": PIN, "system_sha256": "d" * 64, "strict": {"defects": 8, "hits": hits}}
+        for run, hits in (("a1", 4), ("a2", 3))
     ]
-    assert "  run a2 (A), model example-gateway/model-large#high, system dddddddddddd: strict hits 3 of 8" in lines(
-        capsys, "compare", "a1,a2", "b1,b2"
-    )
 
 
 def test_runs_on_one_side_that_ran_on_different_configurations_are_refused_naming_each_fact(
@@ -470,26 +434,6 @@ def test_runs_on_one_side_that_ran_on_different_configurations_are_refused_namin
         "side A: run a2: facts-differ: model: example-gateway/model-small, where run a1 ran "
         "example-gateway/model-large#high",
         "side B: run b2: facts-differ: step bound: 40, where run b1 ran 50",
-    ]
-
-
-def test_an_imported_run_named_first_leaves_the_runs_ran_after_it_held_to_one_configuration(
-    kit: Kit, data_root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    runs = ("a1", "a2", "a3", "b1", "b2", "b3")
-    kit.item("widgets-1", [kit.defect("D1")])
-    for run in runs:
-        kit.reply(run, "widgets-1", {"D1": "hit"})
-    imported(kit, *((run, "1") for run in runs))
-    ran(data_root, "a2")
-    ran(data_root, "a3", model="example-gateway/model-small")
-    capsys.readouterr()
-
-    assert bench("compare", "a1,a2,a3", "b1,b2,b3") == cli.Exit.REFUSED
-
-    assert capsys.readouterr().out.splitlines() == [
-        "side A: run a3: facts-differ: model: example-gateway/model-small, where run a2 ran "
-        "example-gateway/model-large#high",
     ]
 
 
@@ -522,7 +466,7 @@ def test_an_item_one_pooled_run_did_not_score_is_left_out_of_both_sides(
             kit.reply(run, key, {"D1": "hit"})
     kit.reply("a2", "widgets-1", {"D1": "hit"})
     kit.unscored("a2", "widgets-2", "timeout")
-    imported(kit, *((run, "1") for run in ("a1", "a2", "b1", "b2")))
+    seed(kit, *((run, "1") for run in ("a1", "a2", "b1", "b2")))
 
     compared = report(capsys, "compare", "a1,a2", "b1,b2")
 

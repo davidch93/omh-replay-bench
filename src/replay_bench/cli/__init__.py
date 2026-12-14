@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from replay_bench import config, guard
-from replay_bench.cli import host, match, run, runs, score, sets
+from replay_bench.cli import host, match, run, score, sets
 from replay_bench.cli.common import Exit
 
 log = logging.getLogger(__name__)
@@ -38,7 +38,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     host.add(commands)
     sets.add(commands)
-    runs.add(commands)
     run.add(commands)
     match.add(commands)
     score.add(commands)

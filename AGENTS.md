@@ -33,7 +33,7 @@ purpose, update the rule in the same commit.
 | --- | --- | --- |
 | domain | `domain/` | itself and the stdlib. No I/O, clock, environment or subprocess. |
 | roles | `roles/` | domain |
-| adapters | `adapters/` | domain and `proc.py`. `legacy.py` may also import `store.py`, `host.py` `credential.py`, and `checkout.py` `git.py`. |
+| adapters | `adapters/` | domain and `proc.py`. `host.py` may also import `credential.py`, and `checkout.py` `git.py`. |
 | app | `config.py` | domain |
 | | `report.py` | domain: it renders scores, comparisons, a round's check, and a calibration's sheet and agreement, and reads nothing |
 | | `guard.py` | the stdlib |
@@ -104,9 +104,9 @@ Beside the runtime and layer rules above:
 - **Isolation between tests.** Each test stands alone: no shared mutable state, no ordering between tests.
 - **Shared helpers.** Fixtures live in `tests/conftest.py`, and the helpers they share with test modules in
   `tests/support.py`, which a test imports by name.
-- **The old scorers.** `tests/old_kits/` holds the old kits' scorers for the parity tests. Their logic is the kits':
-  never fix it, even where it reads as a bug, since the tests hold `bench score` to it. `ruff format` lays them out,
-  and `pyproject.toml` exempts their file handling from ruff's lint rules.
+- **Seeds.** A test builds its set and runs as a `Kit` in a staging directory and seeds them into the data root with
+  `support.py`'s `seed_set` and `seed_run`, through the store's own writers: a seeded run records what `bench run`
+  records, and its grades what `bench match apply` writes.
 - **Suppressions.** Silence a ruff or pyrefly finding only on its own line, naming the rule (`# noqa: <code>`,
   `# pyrefly: ignore[<code>]`), with the reason in the same comment.
 

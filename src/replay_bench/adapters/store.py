@@ -10,8 +10,8 @@ A set is a directory, `sets/<set>/`, whose name is the set's id:
 A suite is a file, `suites/<suite>.toml`, whose `sets` lists set ids in order.
 
 A run is a directory, `runs/<run>/`: its `manifest.json`, and each item's `<key>.findings.json`, with its
-`<key>.events.jsonl` and `<key>.prompt.md` where the run kept them. An imported run keeps its kit's `meta.json` too,
-which nothing reads; a run `bench run` made keeps its `run.log`. That run is written item by item: its manifest before
+`<key>.events.jsonl` and `<key>.prompt.md` where the run kept them, and its `run.log`. A run is written item by item:
+its manifest before
 the first item, then each item's prompt and events as they come and its findings last, so an item with no findings
 file never ended, and running the run again runs it. Running an item again first sets its earlier attempt aside, where
 its role ran, as `attempts/<key>/<n>.*`, numbered from 1: what that attempt streamed and spent stays, and the run's
@@ -27,8 +27,8 @@ when it grades the run's findings, byte for byte.
 A round `bench match prep` made also holds its `manifest.json`, each item's blinded `bundles/<key>.bundle.json`, and
 under `verdicts/<matcher>/` each matcher's `<key>.verdict.json`, with the record `matcher.json` and the sessions
 `<key>.attempts.jsonl` of a matcher `bench match grade` ran; a matcher `bench match import` made holds only verdicts,
-written whole. Its `adjudication.json` holds the settled disputes, and its `matches/` only what `bench match apply`
-writes there, so no kit's grades are imported into it. Which run each side is lives apart, under the keys root, as
+written whole. Its `adjudication.json` holds the settled disputes, and its `matches/` what `bench match apply`
+writes there. Which run each side is lives apart, under the keys root, as
 `<round>.json`: no matcher is pointed there. `bench match grade` holds `rounds/<round>/.grade.lock` while it grades.
 
 A round's `calibrations/<calibration>/` holds what `bench match draw` drew from its verdicts for a person to call:
@@ -36,8 +36,8 @@ A round's `calibrations/<calibration>/` holds what `bench match draw` drew from 
 `calls.toml`, the person's calls, which `bench match draw` writes with no grade called and nothing overwrites. No
 other command reads `calibrations/`.
 
-A set, an imported run and a run's grades in a round are each written whole or not at all: an import
-builds one in a staging directory beside its place, named with a leading dot, and renames it in. A name with a leading
+A set and a run's grades in a round are each written whole or not at all: each is built in a staging directory
+beside its place, named with a leading dot, and renamed in. A name with a leading
 dot is never an id. A file `bench run` writes is written whole the same way, beside its place.
 """
 
@@ -67,10 +67,8 @@ from replay_bench.domain.model import (
     Event,
     Finding,
     Findings,
-    GradesInfo,
     Item,
     JsonValue,
-    KitImport,
     LabelSet,
     Match,
     MatcherRecord,
@@ -80,7 +78,6 @@ from replay_bench.domain.model import (
     RoundManifest,
     RunFacts,
     RunManifest,
-    RunSet,
     SetInfo,
     Settlement,
     Spot,
@@ -145,7 +142,7 @@ CALIBRATIONS = "calibrations"
 CALIBRATION_FILE = "calibration.json"
 SHEET_FILE = "sheet.md"
 
-SET_HEADER = "# Written by `bench sets import`. [policy] is the maintainer's to edit; the rest records the import."
+SET_HEADER = "# Written by the set's import. [policy] is the maintainer's to edit; the rest records the import."
 CALLS_HEADER = """\
 # The maintainer's calls on ambiguous defects: one table per item key, setting each called defect's id to "keep" (a
 # real defect a reviewer should have caught), "drop" (not a defect) or "out" (real, but outside what a PR reviewer
@@ -170,11 +167,6 @@ class StoreError(Exception):
 
 class SetExists(Exception):
     """An import onto a set that holds other content than its source would give. The set is left as it is."""
-
-
-class RunExists(Exception):
-    """An import onto a run, or onto a run's grades in a round, that hold other content than the import would give.
-    Both are left as they are."""
 
 
 class RunBusy(Exception):
@@ -247,11 +239,11 @@ class RunReading:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class GradesReading:
-    """One run's grades in one round as read: where they came from, every match file that parsed, and an
+    """One run's grades in one round as read: how they were applied, every match file that parsed, and an
     `unreadable` problem for each one that did not."""
 
     round: str
-    info: GradesInfo
+    applied: Applied
     matches: Mapping[str, Match]
     problems: tuple[Problem, ...]
 
@@ -319,40 +311,12 @@ class SetPlan:
     policy: Policy
     calls: Calls
     copies: tuple[Copy, ...]
-    skipped: tuple[str, ...] = ()
-    """Item keys the source holds and the set leaves out."""
 
 
 @dataclass(frozen=True, slots=True)
 class Imported:
     outcome: Literal["created", "unchanged"]
     content_hash: str
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RunPlan:
-    """What an importer read from a kit's run directory, for `import_run` to write."""
-
-    source: Path
-    files: tuple[Copy, ...]
-    """Into the run's directory: each item's findings, events and prompt, and the kit's own record of the run."""
-    grades: tuple[Copy, ...]
-    """Into the round's `matches/<run>/`: each graded item's match."""
-    findings: Mapping[str, Findings]
-    """What `files` holds, parsed, by item key, so the import can be checked before anything is written."""
-    matches: Mapping[str, Match]
-    """What `grades` holds, parsed, by item key."""
-    left: tuple[str, ...]
-    """The names of the entries in the kit's run directory that the import does not take."""
-
-
-@dataclass(frozen=True, slots=True)
-class RunImported:
-    run: Literal["created", "unchanged"]
-    grades: Literal["created", "unchanged"]
-    untaken: tuple[str, ...] = ()
-    """The names of the plan's run files that a run already there holds no copy of, such as a regrade kit's own
-    `meta.json`. A run is never rewritten, so they stay in the kit."""
 
 
 def set_path(data_root: Path, set_id: str) -> Path:
@@ -465,7 +429,7 @@ def content_hash(directory: Path, policy: Policy) -> str:
     """The sha256, in hex, of the answer key in set directory `directory`, whose `set.toml` gives `policy`: of the
     sorted list of each file's path and sha256, with `set.toml` counted by its `[policy]` alone. A run manifest
     records it, so a run names the exact answer key it was scored on. The description and provenance record where the
-    key came from, not what it is, so one kit imported on two days or from two paths gives one hash."""
+    key came from, not what it is, so one source imported on two days or from two paths gives one hash."""
     files = [
         (relative, _file_hash(file)) for relative, file in _files(directory, PurePosixPath()) if relative != SET_FILE
     ]
@@ -493,7 +457,7 @@ def import_set(data_root: Path, set_id: str, plan: SetPlan, today: date) -> Impo
         if recorded.source_hash != source_hash:
             raise SetExists(
                 f"set {set_id!r} was imported from other content ({recorded.kind} at {recorded.source}, on "
-                f"{recorded.imported}): import the changed kit under a new set id, and copy over any call made in "
+                f"{recorded.imported}): import the changed source under a new set id, and copy over any call made in "
                 f"{target / CALLS_FILE}. This set is left as it is."
             )
         return Imported("unchanged", content_hash(target, existing.policy))
@@ -587,66 +551,10 @@ def read_grades(data_root: Path, round_id: str, run_id: str) -> GradesReading:
     matches, problems = _read_each(path, MATCH_SUFFIX, parse_match)
     return GradesReading(
         round=round_id,
-        info=parse_grades_info(load_json(info), info),
+        applied=parse_grades_info(load_json(info), info),
         matches=MappingProxyType(matches),
         problems=tuple(problems),
     )
-
-
-def import_run(
-    data_root: Path,
-    run_id: str,
-    round_id: str,
-    plan: RunPlan,
-    *,
-    run_set: RunSet,
-    step_bound: int | None,
-    today: date,
-) -> RunImported:
-    """Write `plan` as run `run_id` on `run_set`, and as that run's grades in round `round_id`: each of the two that is
-    not there yet. One that is there is left as it is when it holds what the plan's would, so a regrade of a run's
-    findings, imported under the run's id, adds only its round.
-
-    Raises:
-        RunExists: the run holds other findings, or was imported for another set or with another step bound; the run
-            is not there and a round still grades or blinds a run of its id; the round holds other grades of the run;
-            or `bench match prep` made the round. Nothing is written.
-        StoreError: an id is not a name, or the run's place holds something that is not a run.
-        FormatError: the run's existing manifest, or a round's, is unreadable.
-        OSError: a source cannot be read, or the run or its grades cannot be written. Nothing is left half written.
-    """
-    imported = KitImport(source=str(plan.source), imported=today)
-    run_dir = run_path(data_root, run_id)
-    grades_dir = grades_path(data_root, round_id, run_id)
-    if (round_path(data_root, round_id) / MANIFEST_FILE).is_file():
-        raise RunExists(
-            f"round {round_id!r} was made by bench match prep: its grades are only what bench match apply writes. "
-            "Import into another round id. Nothing was written."
-        )
-    run: Literal["created", "unchanged"] = "unchanged" if run_dir.exists() else "created"
-    if run == "unchanged":
-        _refuse_another_run(run_dir, run_id, plan, run_set, step_bound)
-    elif graded := rounds_naming(data_root, run_id):
-        rounds = f"{'rounds' if len(graded) > 1 else 'round'} {', '.join(graded)}"
-        raise RunExists(
-            f"run {run_id!r} is not here, yet grades of a run of that id are in {rounds}, and would grade these "
-            "findings: import this one under a new run id. Nothing was written."
-        )
-    grades: Literal["created", "unchanged"] = "unchanged" if grades_dir.exists() else "created"
-    if grades == "unchanged" and not _holds_the_same(grades_dir, plan.grades, MATCH_SUFFIX):
-        raise RunExists(
-            f"round {round_id!r} already holds other grades of run {run_id!r}, at {grades_dir}: import these under a "
-            "new round id. Nothing was written."
-        )
-    if run == "created":
-        manifest = RunManifest(sets=(run_set,), made=imported, step_bound=step_bound)
-        _write_whole(run_dir, plan.files, {MANIFEST_FILE: _render_json(_manifest_json(manifest))})
-        untaken: tuple[str, ...] = ()
-    else:
-        untaken = tuple(copy.to.name for copy in plan.files if not _same_file(run_dir / copy.to, copy.source))
-    if grades == "created":
-        _write_whole(grades_dir, plan.grades, {GRADES_FILE: _render_json({"imported": _import_json(imported)})})
-    return RunImported(run, grades, untaken)
 
 
 @dataclass(frozen=True, slots=True)
@@ -809,14 +717,13 @@ def read_round(data_root: Path, round_id: str) -> RoundReading:
     parse.
 
     Raises:
-        StoreError: there is no such round, or it holds only imported grades: no `bench match prep` made it.
+        StoreError: there is no such round: no `bench match prep` made it.
         FormatError: its manifest is unreadable.
     """
     path = round_path(data_root, round_id)
     manifest = path / MANIFEST_FILE
     if not manifest.is_file():
-        made = "holds only grades imported with a kit's run" if path.is_dir() else "is not there"
-        raise StoreError(f"round {round_id!r} {made}: bench match reads a round bench match prep made")
+        raise StoreError(f"round {round_id!r} is not there: bench match reads a round bench match prep made")
     bundles, unbundled = _read_each(path / BUNDLES, BUNDLE_SUFFIX, parse_bundle)
     problems = [("bundles", problem) for problem in unbundled]
     matchers: dict[str, MatcherReading] = {}
@@ -1083,43 +990,6 @@ def _unreadable(where: str, error: FormatError) -> Problem:
     return Problem(rule="unreadable", where=where, detail=detail)
 
 
-def _refuse_another_run(run_dir: Path, run_id: str, plan: RunPlan, run_set: RunSet, step_bound: int | None) -> None:
-    """Raise `RunExists` unless the run at `run_dir` is the one `plan` would write: the same set, the same step bound
-    where the plan gives one, and byte for byte the same findings. Its events, prompts and kit record are not compared:
-    a regrade's kit holds none of them."""
-    manifest = run_dir / MANIFEST_FILE
-    if not manifest.is_file():
-        raise StoreError(f"{run_dir} exists and holds no {MANIFEST_FILE}")
-    existing = parse_run_manifest(load_json(manifest), manifest)
-    recorded = existing.made
-    if not isinstance(recorded, KitImport):
-        raise RunExists(f"run {run_id!r} was run here by bench run, not imported. The run is left as it is.")
-    was = f"run {run_id!r} was imported from {recorded.source} on {recorded.imported}"
-    if [covered.id for covered in existing.sets] != [run_set.id]:
-        sets = ", ".join(covered.id for covered in existing.sets)
-        raise RunExists(f"{was} for set {sets}, not {run_set.id}. The run is left as it is.")
-    if step_bound is not None and step_bound != existing.step_bound:
-        raise RunExists(f"{was} with step bound {existing.step_bound}, not {step_bound}. The run is left as it is.")
-    findings = [copy for copy in plan.files if copy.to.name.endswith(FINDINGS_SUFFIX)]
-    if not _holds_the_same(run_dir, findings, FINDINGS_SUFFIX):
-        raise RunExists(
-            f"{was}, and holds other findings: a regrade joins its base run only when it grades the same findings, "
-            "byte for byte. Import this one under a new run id. The run is left as it is."
-        )
-
-
-def _holds_the_same(directory: Path, copies: Sequence[Copy], suffix: str) -> bool:
-    """Whether the `*<suffix>` files in `directory` are exactly `copies`, byte for byte."""
-    held = sorted(path.name for path in directory.glob(f"*{suffix}"))
-    if held != sorted(copy.to.name for copy in copies):
-        return False
-    return all(_same_file(directory / copy.to, copy.source) for copy in copies)
-
-
-def _same_file(held: Path, source: Path) -> bool:
-    return held.is_file() and held.read_bytes() == source.read_bytes()
-
-
 def _write_file(path: Path, content: bytes) -> None:
     """Write `path` whole: a reader sees the file before or after, never a part of it."""
     staging = path.with_name(f".{path.name}.tmp")
@@ -1197,10 +1067,9 @@ def _render_json(value: Mapping[str, object]) -> bytes:
 
 
 def _manifest_json(manifest: RunManifest) -> dict[str, object]:
-    made = manifest.made
     value: dict[str, object] = {
         "sets": [{"id": covered.id, "content_hash": covered.content_hash} for covered in manifest.sets],
-        **({"imported": _import_json(made)} if isinstance(made, KitImport) else {"ran": _facts_json(made)}),
+        "ran": _facts_json(manifest.facts),
     }
     if manifest.step_bound is not None:
         value["step_bound"] = manifest.step_bound
@@ -1247,10 +1116,6 @@ def _findings_json(findings: Findings, diagnostics: Mapping[str, JsonValue]) -> 
         "leak_paths": list(findings.leak_paths),
     }
     return {key: held for key, held in value.items() if held is not None} | dict(diagnostics)
-
-
-def _import_json(imported: KitImport) -> dict[str, str]:
-    return {"source": imported.source, "imported": imported.imported.isoformat()}
 
 
 def _render_set_info(info: SetInfo) -> str:

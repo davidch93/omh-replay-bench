@@ -38,7 +38,6 @@ from replay_bench.domain.model import (
     Applied,
     Calibration,
     Findings,
-    KitImport,
     Match,
     MatcherRecord,
     RoundManifest,
@@ -372,21 +371,17 @@ def _prep_runs(root: Path, args: argparse.Namespace) -> list[store.RunReading]:
 
 
 def _run_names(runs: Sequence[store.RunReading]) -> list[str]:
-    """Every name that could tell one of `runs` apart in its findings: its id, its host's and its arm's names, the
-    model that served it, or the kit run it was imported from."""
+    """Every name that could tell one of `runs` apart in its findings: its id, its host's and its arm's names, and the
+    model that served it."""
     names: list[str] = []
     for run in runs:
-        names.append(run.id)
-        made = run.manifest.made
-        if isinstance(made, KitImport):
-            names.append(PurePath(made.source).name)
-            continue
-        names += [made.host, PurePath(made.arm).stem]
+        facts = run.manifest.facts
+        names += [run.id, facts.host, PurePath(facts.arm).stem]
         with contextlib.suppress(config.ConfigError, OSError):  # an arm moved since: its file's name stands for it
-            names.append(config.load_arm(Path(made.arm)).name)
-        if made.model:
-            pinned = made.model.split("#", 1)[0]
-            names += [made.model, pinned, pinned.split("/", 1)[-1]]
+            names.append(config.load_arm(Path(facts.arm)).name)
+        if facts.model:
+            pinned = facts.model.split("#", 1)[0]
+            names += [facts.model, pinned, pinned.split("/", 1)[-1]]
     return names
 
 

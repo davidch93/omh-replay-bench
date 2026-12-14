@@ -1,13 +1,11 @@
-"""`bench sets`: import, list and check the answer keys."""
+"""`bench sets`: list and check the answer keys."""
 
 import argparse
 import logging
 from collections import Counter
 from collections.abc import Callable
-from datetime import date
-from pathlib import Path
 
-from replay_bench.adapters import git, legacy, proc, store
+from replay_bench.adapters import git, proc, store
 from replay_bench.cli.common import Commands, Exit, Found, data_root, problem_lines
 from replay_bench.domain import policy
 from replay_bench.domain.checks import Problem
@@ -28,19 +26,8 @@ CENSUS_FIELDS: tuple[tuple[str, tuple[str, ...], Callable[[Defect], str]], ...] 
 
 
 def add(commands: Commands) -> None:
-    sets = commands.add_parser("sets", help="the answer keys: import, list and check them")
+    sets = commands.add_parser("sets", help="the answer keys: list and check them")
     sets_commands = sets.add_subparsers(title="commands", metavar="<command>", required=True)
-
-    imports = sets_commands.add_parser(
-        "import",
-        help="copy an old kit's answer key into a set",
-        description="Copy an old kit's answer key into sets/<set-id>/ under the data root, reading the kit and never "
-        "writing to it. Importing an unchanged kit again writes nothing; a changed one is refused (exit 3).",
-    )
-    imports.add_argument("kind", choices=legacy.SOURCE_KINDS, metavar="source-kind", help="the kit's shape")
-    imports.add_argument("source", type=Path, metavar="source-path", help="the kit's directory")
-    imports.add_argument("set_id", metavar="set-id", help="the new set's name")
-    imports.set_defaults(handler=_sets_import)
 
     listing = sets_commands.add_parser("list", help="list the sets and suites under the data root")
     listing.set_defaults(handler=_sets_list)
@@ -54,31 +41,6 @@ def add(commands: Commands) -> None:
     check.add_argument("sets", nargs="*", metavar="set", help="a set to check; several are also checked together")
     check.add_argument("--suite", help="check every set of this suite, and the suite itself")
     check.set_defaults(handler=_sets_check)
-
-
-def _sets_import(args: argparse.Namespace) -> int:
-    if (root := data_root()) is None:
-        return Exit.USAGE
-    source: Path = args.source.absolute()
-    if not source.is_dir():
-        log.error("%s: not a directory", source)
-        return Exit.USAGE
-    try:
-        plan = legacy.plan(args.kind, source)
-        imported = store.import_set(root, args.set_id, plan, date.today())
-    except store.StoreError as error:
-        log.error("%s", error)
-        return Exit.USAGE
-    except store.SetExists as error:
-        log.error("%s", error)
-        return Exit.REFUSED
-    except (legacy.SourceError, FormatError, OSError) as error:
-        log.error("%s", error)
-        return Exit.FOUND
-    print(f"{imported.outcome} set {args.set_id}: content {imported.content_hash}")
-    if plan.skipped:
-        print(f"skipped, holding no labels: {', '.join(plan.skipped)}")
-    return Exit.OK
 
 
 def _sets_list(_args: argparse.Namespace) -> int:

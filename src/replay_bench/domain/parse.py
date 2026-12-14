@@ -5,9 +5,9 @@ Every refusal is one `FormatError` naming the file, the field (as `defects[2].cl
 - **Keys.** A file written against one of this tool's own contracts (an arm, a bundle, a verdict, a match, a set's
   `set.toml`, a suite, a run's `manifest.json`, a round's `manifest.json`, `grades.json` and `adjudication.json`, a
   matcher's record and attempts, a blinding assignment, a calibration and its calls, a host's `host.json`) refuses a
-  key it does not know, so a misspelt key fails instead of being dropped. The kits' item, labels and findings files,
-  what a host serves, the events a run streams and the result a matcher session prints, are read as projections: their
-  writers recorded more than the engine reads, and the keys it does not read are ignored.
+  key it does not know, so a misspelt key fails instead of being dropped. A set's item and labels files, a run's
+  findings files, what a host serves, the events a run streams and the result a matcher session prints, are read as
+  projections: their writers recorded more than the engine reads, and the keys it does not read are ignored.
 - **Ids.** An id another file cites is unique where it is defined: a label's defects, a run's findings, a bundle's
   defects, sides and side findings. A verdict that grades a defect or a side twice parses, so `checks.check_verdict`
   can name it.
@@ -59,7 +59,6 @@ from replay_bench.domain.model import (
     Finding,
     Findings,
     GradedDefect,
-    GradesInfo,
     HostBundle,
     HostCredential,
     HostRecord,
@@ -68,7 +67,6 @@ from replay_bench.domain.model import (
     Item,
     ItemCommit,
     JsonValue,
-    KitImport,
     LabelledCommit,
     LabelSet,
     Limits,
@@ -176,14 +174,12 @@ def parse_labels(value: object, path: PurePath) -> LabelSet:
 
 
 def parse_findings(value: object, path: PurePath) -> Findings:
-    """A run's `<key>.findings.json`, in the findings form or the raw form. A file that records no `outcome` is an
-    old kit's, whose outcome is `ok` when it holds a findings list and `unparsed` when it does not. Raises
-    `FormatError`."""
+    """A run's `<key>.findings.json`: its outcome, with the findings list an `ok` item holds. Raises `FormatError`."""
     doc = _document(value, path)
     findings = doc.objects("findings", _finding) if "findings" in doc.data else None
     if findings is not None:
         _refuse_duplicates(doc, "findings", [finding.id for finding in findings], "id")
-    outcome = doc.opt_choice("outcome", OUTCOMES) or ("ok" if findings is not None else "unparsed")
+    outcome = doc.choice("outcome", OUTCOMES)
     if (outcome == "ok") != (findings is not None):
         holds = "holds a findings list" if findings is not None else "holds no findings list"
         raise doc.error("outcome", f"{outcome!r}, but the file {holds}: only an ok item has findings")
@@ -304,36 +300,22 @@ def parse_suite(value: object, path: PurePath) -> Suite:
 
 
 def parse_run_manifest(value: object, path: PurePath) -> RunManifest:
-    """A run's `manifest.json`, of a run imported from a kit or of one `bench run` ran: exactly one of the two. A set
-    it names twice is refused. Raises `FormatError`."""
+    """A run's `manifest.json`, as `bench run` wrote it. A set it names twice is refused. Raises `FormatError`."""
     doc = _document(value, path)
-    doc.only("schema_version", "sets", "imported", "ran", "step_bound")
+    doc.only("schema_version", "sets", "ran", "step_bound")
     sets = doc.objects("sets", _run_set)
     if not sets:
         raise doc.error("sets", "must name at least one set")
     _refuse_duplicates(doc, "sets", [run_set.id for run_set in sets], "id")
-    match "imported" in doc.data, "ran" in doc.data:
-        case True, False:
-            made: KitImport | RunFacts = _kit_import(doc.table("imported"))
-        case False, True:
-            made = _run_facts(doc.table("ran"))
-        case _:
-            raise doc.error("", "must hold exactly one of imported and ran")
-    return RunManifest(sets=sets, made=made, step_bound=doc.opt_count("step_bound"))
+    return RunManifest(sets=sets, facts=_run_facts(doc.table("ran")), step_bound=doc.opt_count("step_bound"))
 
 
-def parse_grades_info(value: object, path: PurePath) -> GradesInfo:
-    """A round's `grades.json` for one run, of grades imported from a kit or applied from the round's verdicts: exactly
-    one of the two. Raises `FormatError`."""
+def parse_grades_info(value: object, path: PurePath) -> Applied:
+    """A round's `grades.json` for one run: how `bench match apply` made them from the round's verdicts. Raises
+    `FormatError`."""
     doc = _document(value, path)
-    doc.only("schema_version", "imported", "applied")
-    match "imported" in doc.data, "applied" in doc.data:
-        case True, False:
-            return GradesInfo(made=_kit_import(doc.table("imported")))
-        case False, True:
-            return GradesInfo(made=_applied(doc.table("applied")))
-        case _:
-            raise doc.error("", "must hold exactly one of imported and applied")
+    doc.only("schema_version", "applied")
+    return _applied(doc.table("applied"))
 
 
 def parse_round_manifest(value: object, path: PurePath) -> RoundManifest:
@@ -838,11 +820,6 @@ def _settlement(obj: _Object) -> Settlement:
         settled_by=obj.choice("settled_by", SETTLED_BY),
         why=obj.string("why"),
     )
-
-
-def _kit_import(obj: _Object) -> KitImport:
-    obj.only("source", "imported")
-    return KitImport(source=obj.string("source", nonempty=True), imported=obj.iso_date("imported"))
 
 
 def _omh(obj: _Object) -> OmhRelease | OmhBundle:

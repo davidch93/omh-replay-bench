@@ -1,5 +1,5 @@
-"""What the tests share beside their fixtures: synthetic kit builders, file writers, `bench` run in process, and the
-machine and round helpers of the `bench match` tests.
+"""What the tests share beside their fixtures: a synthetic kit builder and the seeds that write it into the data root,
+file writers, `bench` run in process, and the machine and round helpers of the `bench match` tests.
 
 `conftest.py` builds its fixtures from these. `pyproject.toml` puts this directory on the import path, so a test module
 imports this one by name.
@@ -9,17 +9,33 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
 
 from replay_bench import cli
+from replay_bench.adapters import store
+from replay_bench.cli import common
+from replay_bench.domain.model import (
+    CALLS,
+    COMMIT_SOURCES,
+    Applied,
+    Call,
+    OmhRelease,
+    Policy,
+    RunFacts,
+    RunManifest,
+    RunSet,
+)
+from replay_bench.domain.parse import parse_match
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FAKE_OPENCODE = Path(__file__).parent / "fake_opencode.py"
@@ -77,12 +93,32 @@ GIT_ENV = {
     "GIT_COMMITTER_EMAIL": "test@example.invalid",
 }
 
-AMBIGUOUS_HEAD = """\
-# Ambiguous defects: the maintainer's call
-
-| Item | Id | Class | Sev | Origin | Defect | Why ambiguous | Call |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-"""
+ANY_FIXER = Policy(fixer_sources=COMMIT_SOURCES)
+"""A set's policy under which a fix counts whoever made it."""
+MAINTAINER_ONLY = Policy(fixer_sources=("maintainer",))
+"""A set's policy under which only the maintainer's fixes count."""
+SEEDED = date(2026, 11, 29)
+"""The day each seeded set, run and grade records."""
+SEED_ROUND = "seeded"
+"""The round `seeded` grades its runs in, which no `bench match prep` made."""
+SEED_FACTS = RunFacts(
+    arm="/arms/example.toml",
+    arm_sha256="a" * 64,
+    role="reviewer",
+    brief="briefed",
+    host="example",
+    opencode=OPENCODE,
+    omh=OmhRelease(version="4.9.0"),
+    config_sha256="c" * 64,
+    agent="reviewer",
+    model=PIN,
+    system_sha256="d" * 64,
+    tool_commit=None,
+    started=SEEDED,
+)
+"""What each seeded run records it ran on: one configuration, so seeded runs pool on a side of a compare."""
+SEED_GRADES = Applied(matchers=("seed-1", "seed-2"), applied=SEEDED, settled=0, unsettled=0)
+"""How each seeded run's grades record they were applied."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,11 +132,14 @@ class Repo:
 
 @dataclass(frozen=True, slots=True)
 class Kit:
-    """A `verifier-replay` kit that starts with only its bare clone. A test adds the items and runs it needs."""
+    """A test's answer key and its runs' replies, staged outside the data root, which starts with only its bare clone.
+    A test adds the items and replies it needs; `seed_set` and `seed_run` then write them into the data root."""
 
     path: Path
     repo: Repo
     document: Load
+    calls: dict[tuple[str, str], Call] = field(default_factory=dict)
+    """The maintainer's calls on ambiguous defects, by item key and defect id."""
 
     def defect(self, defect_id: str, **changes: object) -> dict[str, Any]:
         """A labelled defect: by default unambiguous, introduced, and fixed by the maintainer, so strict."""
@@ -111,11 +150,8 @@ class Kit:
         item = self.document("item.first-set.json") | {"key": key, "pre_review_head": self.repo.head}
         item["fetch"]["base"] = self.repo.base
         write_item(self.path / "items" / key, item, self.document("labels.json") | {"key": key, "defects": defects})
-        ambiguous = self.path / "ambiguous.md"
-        rows = ambiguous.read_text(encoding="utf-8") if ambiguous.exists() else AMBIGUOUS_HEAD
         for defect_id, call in (calls or {}).items():
-            rows += f"| {key} | {defect_id} | behaviour | low | introduced | The defect. | Maybe. | {call} |\n"
-        ambiguous.write_text(rows, encoding="utf-8")
+            self.calls[key, defect_id] = next(option for option in CALLS if option == call)
 
     def reply(self, run: str, key: str, grades: Mapping[str, str], **recorded: object) -> None:
         """Run `run`'s reply on `key`, and its grades: one finding cited by each defect `grades` hits or reaches in
@@ -131,7 +167,8 @@ class Kit:
             ],
             "extra": [{"finding": findings[-1]["id"], "note": "", "assessment": "likely-real", "why": ""}],
         }
-        write_run(self.path / "runs" / run, key, {"findings": findings, "cost_usd": 0.5, "steps": 10} | recorded, match)
+        replied = {"outcome": "ok", "findings": findings, "cost_usd": 0.5, "steps": 10} | recorded
+        write_run(self.path / "runs" / run, key, replied, match)
 
     def unscored(self, run: str, key: str, outcome: str) -> None:
         """Run `run`'s item `key`, ended in `outcome` with nothing to grade."""
@@ -139,7 +176,7 @@ class Kit:
 
 
 def write_item(directory: Path, item: dict[str, Any], labels: dict[str, Any]) -> None:
-    """An item directory as both kits lay one out."""
+    """An item directory as a set lays one out."""
     write_json(directory / "item.json", item)
     write_json(directory / "labels.json", labels)
     (directory / "pre-review.diff").write_text("diff --git a/a.txt b/a.txt\n", encoding="utf-8")
@@ -148,12 +185,66 @@ def write_item(directory: Path, item: dict[str, Any], labels: dict[str, Any]) ->
 
 
 def write_run(directory: Path, key: str, findings: dict[str, Any], match: dict[str, Any] | None) -> None:
-    """One item of a kit's run: its findings, its grades where it has any, and the evidence a kit keeps beside them."""
+    """One item of a staged run: its findings, its grades where it has any, and the brief and events a run keeps."""
     write_json(directory / f"{key}.findings.json", findings)
     (directory / f"{key}.events.jsonl").write_text('{"type": "step_finish"}\n', encoding="utf-8")
     (directory / f"{key}.prompt.md").write_text("Review the change.\n", encoding="utf-8")
     if match is not None:
         write_json(directory / f"{key}.match.json", match)
+
+
+def seed_set(kit: Kit, set_id: str = "first", policy: Policy = ANY_FIXER) -> store.Imported:
+    """Write `kit`'s items, the clone they name and its calls as set `set_id`, through the store's set writer."""
+    copies = (store.Copy(PurePosixPath(name), kit.path / name) for name in (store.ITEMS, store.REPOS))
+    plan = store.SetPlan(
+        kind="test",
+        source=kit.path,
+        description="A test's set.",
+        policy=policy,
+        calls=dict(kit.calls),
+        copies=tuple(copies),
+    )
+    return store.import_set(_data_root(), set_id, plan, SEEDED)
+
+
+def seed_run(
+    kit: Kit, run: str, round_id: str, *, sets: Sequence[str] = ("first",), step_bound: int | None = None
+) -> None:
+    """Write `kit`'s run `run` on `sets` as `bench run` records one, on `SEED_FACTS`, each item's files as the kit holds
+    them; and its grades in round `round_id` as `bench match apply` writes them. A run seeded already is only graded
+    again, in `round_id`."""
+    root = _data_root()
+    staged = kit.path / "runs" / run
+    if not (store.run_path(root, run) / store.MANIFEST_FILE).is_file():
+        covered = []
+        for set_id in sets:
+            reading = store.read_set(root, set_id)
+            assert reading.info is not None
+            covered.append(RunSet(id=set_id, content_hash=store.content_hash(reading.path, reading.info.policy)))
+        directory = store.begin_run(
+            root, run, RunManifest(sets=tuple(covered), facts=SEED_FACTS, step_bound=step_bound)
+        )
+        for path in sorted(staged.iterdir()) if staged.is_dir() else []:
+            if not path.name.endswith(store.MATCH_SUFFIX):
+                shutil.copy(path, directory / path.name)
+    matches = {
+        path.name.removesuffix(store.MATCH_SUFFIX): parse_match(store.load_json(path), path)
+        for path in sorted(staged.glob(f"*{store.MATCH_SUFFIX}"))
+    }
+    store.apply_round(root, round_id, {run: matches}, SEED_GRADES)
+
+
+def seeded(kit: Kit, runs: Sequence[str] = RUNS) -> None:
+    """Seed `kit` as set `first`, and each of `runs` on it graded in round `seeded`."""
+    seed_set(kit)
+    for run in runs:
+        seed_run(kit, run, SEED_ROUND)
+
+
+def _data_root() -> Path:
+    root = common.data_root()
+    assert root is not None, "a seed needs a config that names the data root"
+    return root
 
 
 def _finding(finding_id: str) -> dict[str, Any]:
@@ -341,12 +432,6 @@ class Roots:
 
     def verdict(self, matcher: str, key: str, round_id: str = "m") -> Path:
         return self.round(round_id) / "verdicts" / matcher / f"{key}.verdict.json"
-
-
-def imported(kit: Kit, runs: tuple[str, ...] = RUNS) -> None:
-    assert bench("sets", "import", "verifier-replay", kit.path, "first") == cli.Exit.OK
-    for run in runs:
-        assert bench("runs", "import", kit.path / "runs" / run, run, "--set", "first", "--round", "kit") == cli.Exit.OK
 
 
 def prep(*extra: str, round_id: str = "m") -> int:
