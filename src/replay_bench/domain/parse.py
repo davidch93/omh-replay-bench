@@ -73,7 +73,7 @@ from replay_bench.domain.model import (
     Match,
     MatcherRecord,
     OmhBundle,
-    OmhRelease,
+    OmhCommit,
     Policy,
     Provenance,
     Quest,
@@ -106,7 +106,7 @@ SIDE_COUNT = 26
 """The most sides a bundle has, one per capital letter: the most runs one round grades."""
 
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
-"""A release version as npm spells it, matched whole: `4.9.0`, never `v4.9.0`."""
+"""A release version as npm spells it, matched whole: `2.5.1`, never `v2.5.1`."""
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 """An arm's, a set's or a suite's name, matched whole. It names a directory or a file, so it holds no path separator
@@ -121,6 +121,13 @@ ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 MODEL_PIN = re.compile(r"[^/\s]+/\S+")
 """A host model id, matched whole: `provider/model`."""
+
+COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""A full commit id in lowercase hex, matched whole: a short one could come to name two commits."""
+COMMIT_SHAPE = "a full commit id: all of its 40 hex digits"
+
+PLUGIN_KEYS = ("plugin", "plugins")
+"""The config keys a host's plugins are listed under: OpenCode 2.4's, and 2.5's, which `host_config` writes."""
 
 TOOL_PLACES = ("path", "filePath", "workdir", "command")
 """The keys of a tool call's input that say where it reads: a file tool's path (OpenCode 1 spells it `filePath`), a
@@ -224,8 +231,8 @@ def parse_verdict(value: object, path: PurePath) -> Verdict:
 
 
 def parse_arm(value: object, path: PurePath) -> Arm:
-    """An arm, from its decoded TOML. A brief shape that is not its role's is refused. A `bundle` path is kept as
-    written: `config.load_arm` resolves it. Raises `FormatError`."""
+    """An arm, from its decoded TOML. An arm with no `[omh]` runs OpenCode alone. A brief shape that is not its role's
+    is refused. A `bundle` path is kept as written: `config.load_arm` resolves it. Raises `FormatError`."""
     doc = _Object.of(value, path, "")
     doc.only("name", "role", "brief", "host", "omh", "model", "limits")
     host = doc.table("host")
@@ -233,10 +240,10 @@ def parse_arm(value: object, path: PurePath) -> Arm:
     model = doc.opt_table("model")
     if model is not None:
         model.only("pin")
-    omh = doc.table("omh")
+    omh = doc.opt_table("omh")
     overlay = _json_table(host, "overlay")
-    if "plugin" in overlay:
-        raise host.error("overlay.plugin", "the host's plugin entry is built from [omh]: set OMH's options there")
+    if planted := next((key for key in PLUGIN_KEYS if key in overlay), None):
+        raise host.error(f"overlay.{planted}", "a host's plugins are built from [omh]: set OMH's options there")
     role, brief = doc.choice("role", ROLES), doc.choice("brief", BRIEF_SHAPES)
     if brief not in ROLE_SHAPES[role]:
         raise doc.error("brief", f"{brief!r} is not the {role}'s: it is given {', '.join(ROLE_SHAPES[role])}")
@@ -244,11 +251,11 @@ def parse_arm(value: object, path: PurePath) -> Arm:
         name=doc.matching("name", NAME, NAME_SHAPE),
         role=role,
         brief=brief,
-        opencode=host.matching("opencode", VERSION, "a version such as 2.4.2"),
-        omh=_omh(omh),
+        opencode=host.matching("opencode", VERSION, "a version such as 2.5.1"),
+        omh=None if omh is None else _omh(omh),
         limits=_limits(doc.table("limits")),
         model=model.matching("pin", MODEL_PIN, "a provider/model id") if model is not None else None,
-        omh_options=_json_table(omh, "options"),
+        omh_options=MappingProxyType({}) if omh is None else _json_table(omh, "options"),
         overlay=overlay,
     )
 
@@ -485,10 +492,10 @@ def parse_session_result(value: object, where: PurePath) -> SessionResult:
 
 def parse_host_base(value: object, path: PurePath) -> Mapping[str, JsonValue]:
     """The config base every host's `opencode.jsonc` is built on: an object of the host's own config keys, read as
-    written. It cannot hold `plugin`, which each host builds from its arm. Raises `FormatError`."""
+    written. It cannot list plugins, which each host builds from its arm. Raises `FormatError`."""
     doc = _Object.of(value, path, "")
-    if "plugin" in doc.data:
-        raise doc.error("plugin", "the host's plugin entry is built from each arm's [omh]: leave it out of the base")
+    if planted := next((key for key in PLUGIN_KEYS if key in doc.data), None):
+        raise doc.error(planted, "a host's plugins are built from each arm's [omh]: leave them out of the base")
     return MappingProxyType({key: _json(doc, key, inner) for key, inner in doc.data.items()})
 
 
@@ -498,8 +505,7 @@ def parse_host_record(value: object, path: PurePath) -> HostRecord:
     doc.only(
         "schema_version", "arm", "arm_sha256", "opencode", "omh", "base_sha256", "config_sha256", "credential", "server"
     )
-    omh = doc.table("omh")
-    omh.only("release", "bundle", "tree_hash")
+    omh = doc.nullable_table("omh")
     credential = doc.opt_table("credential")
     server = doc.opt_table("server")
     if credential is not None:
@@ -509,8 +515,8 @@ def parse_host_record(value: object, path: PurePath) -> HostRecord:
     return HostRecord(
         arm=doc.string("arm", nonempty=True),
         arm_sha256=doc.matching("arm_sha256", SHA256, "a sha256 in lowercase hex"),
-        opencode=doc.matching("opencode", VERSION, "a version such as 2.4.2"),
-        omh=_host_omh(omh),
+        opencode=doc.matching("opencode", VERSION, "a version such as 2.5.1"),
+        omh=None if omh is None else _host_omh(omh),
         base_sha256=doc.matching("base_sha256", SHA256, "a sha256 in lowercase hex"),
         config_sha256=doc.matching("config_sha256", SHA256, "a sha256 in lowercase hex"),
         credential=None
@@ -729,16 +735,15 @@ def _run_facts(obj: _Object) -> RunFacts:
         "tool_commit",
         "started",
     )
-    omh = obj.table("omh")
-    omh.only("release", "bundle", "tree_hash")
+    omh = obj.nullable_table("omh")
     return RunFacts(
         arm=obj.string("arm", nonempty=True),
         arm_sha256=obj.matching("arm_sha256", SHA256, "a sha256 in lowercase hex"),
         role=obj.choice("role", ROLES),
         brief=obj.choice("brief", BRIEF_SHAPES),
         host=obj.matching("host", NAME, NAME_SHAPE),
-        opencode=obj.matching("opencode", VERSION, "a version such as 2.4.2"),
-        omh=_host_omh(omh),
+        opencode=obj.matching("opencode", VERSION, "a version such as 2.5.1"),
+        omh=None if omh is None else _host_omh(omh),
         config_sha256=obj.matching("config_sha256", SHA256, "a sha256 in lowercase hex"),
         agent=obj.string("agent", nonempty=True),
         model=obj.nullable_string("model"),
@@ -821,17 +826,17 @@ def _settlement(obj: _Object) -> Settlement:
     )
 
 
-def _omh(obj: _Object) -> OmhRelease | OmhBundle:
-    obj.only("release", "bundle", "options")
-    match "release" in obj.data, "bundle" in obj.data:
+def _omh(obj: _Object) -> OmhCommit | OmhBundle:
+    obj.only("commit", "bundle", "options")
+    match "commit" in obj.data, "bundle" in obj.data:
         case True, True:
-            raise obj.error("", "holds both release and bundle: an arm serves exactly one OMH")
+            raise obj.error("", "holds both commit and bundle: an arm serves exactly one OMH")
         case True, False:
-            return OmhRelease(version=obj.matching("release", VERSION, "a version such as 4.9.0"))
+            return OmhCommit(commit=obj.matching("commit", COMMIT, COMMIT_SHAPE))
         case False, True:
             return OmhBundle(dist=PurePath(obj.string("bundle", nonempty=True)))
         case _:
-            raise obj.error("", "names no OMH: give release or bundle")
+            raise obj.error("", "names no OMH: give commit or bundle, or leave [omh] out to run OpenCode alone")
 
 
 def _limits(obj: _Object) -> Limits:
@@ -849,10 +854,10 @@ def _json_table(obj: _Object, key: str) -> Mapping[str, JsonValue]:
     return MappingProxyType({inner: _json(table, inner, value) for inner, value in table.data.items()})
 
 
-def _host_omh(obj: _Object) -> OmhRelease | HostBundle:
-    if "release" in obj.data:
-        obj.only("release")
-        return OmhRelease(version=obj.matching("release", VERSION, "a version such as 4.9.0"))
+def _host_omh(obj: _Object) -> OmhCommit | HostBundle:
+    if "commit" in obj.data:
+        obj.only("commit")
+        return OmhCommit(commit=obj.matching("commit", COMMIT, COMMIT_SHAPE))
     obj.only("bundle", "tree_hash")
     return HostBundle(
         source=obj.string("bundle", nonempty=True),
@@ -1080,6 +1085,10 @@ class _Object:
 
     def opt_table(self, key: str) -> _Object | None:
         return None if key not in self.data else self.table(key)
+
+    def nullable_table(self, key: str) -> _Object | None:
+        """A table, or null: the key must be there."""
+        return None if self.required(key) is None else self.table(key)
 
     def objects[T](self, key: str, parse: Callable[[_Object], T]) -> tuple[T, ...]:
         values = self.required(key)

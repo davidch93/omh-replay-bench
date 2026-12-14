@@ -4,7 +4,10 @@ A host home holds `config/ data/ state/ cache/ tmp/ bin/ work/` (the host's own 
 runner's checkouts), with `host.json` (its record), `password`, `serve.log`, and under `omh/dist` its copy of a bundle.
 Its processes run with `HOME` at the home and every XDG home inside it, so nothing they write reaches the live
 OpenCode's store, config or service, nor the maintainer's own dotfiles. The CLI is staged from npm once per version
-under the hosts root's `.cli/`, never taken from the maintainer's own install, so an upgrade cannot change a host.
+under the hosts root's `.cli/`, never taken from the maintainer's own install, so an upgrade cannot change a host. An
+omh commit is staged once under its `.omh/`: the commit's tree, archived from the maintainer's clone, with its locked
+dependencies installed by bun. Every host on the commit loads that one tree, so each builds the same config, and a run
+resumed on another of them rests on the same facts. An arm with no OMH loads no plugin.
 
 `host.json` is rewritten after each step that changes what the home holds, so `down` can clean up after any of them,
 and `up` cleans up a step that failed with `down` itself.
@@ -18,6 +21,7 @@ import json
 import os
 import secrets
 import shutil
+import tarfile
 import tempfile
 import time
 import urllib.error
@@ -28,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from replay_bench.adapters import credential, proc
+from replay_bench.adapters import credential, git, proc
 from replay_bench.domain import host as rules
 from replay_bench.domain.model import (
     Arm,
@@ -37,7 +41,8 @@ from replay_bench.domain.model import (
     HostRecord,
     HostServer,
     JsonValue,
-    OmhRelease,
+    OmhBundle,
+    OmhCommit,
     Served,
 )
 from replay_bench.domain.parse import SCHEMA_VERSION, FormatError, parse_host_record, parse_served
@@ -47,14 +52,18 @@ PASSWORD_FILE = "password"
 LOG_FILE = "serve.log"
 CLI_CACHE = ".cli"
 """Under the hosts root: one staged OpenCode CLI per version. A host's name never starts with a dot."""
+OMH_CACHE = ".omh"
+"""Under the hosts root: one staged omh tree per commit, named by the commit, beside bun's package cache, `.bun`."""
 DIRECTORIES = ("config", "data", "state", "cache", "tmp", "bin", "work")
 SYSTEM_PATH = ("/usr/bin", "/bin")
 """After the host's own `bin/` on its `PATH`: the base utilities a role's shell reads with."""
 
 NPM_TIMEOUT_S = 600.0
+BUN_TIMEOUT_S = 600.0
+"""A cold install of omh's dependencies; a warm one, from the shared cache, takes seconds."""
 VERSION_TIMEOUT_S = 60.0
 LISTEN_TIMEOUT_S = 60.0
-"""From start to the listening line: a cold 2.4.2 host takes a few seconds."""
+"""From start to the listening line: a cold host takes a few seconds."""
 LOAD_TIMEOUT_S = 120.0
 """From the first request in a directory to its plugins loaded: the host loads a directory lazily."""
 STOP_GRACE_S = 10.0
@@ -63,7 +72,7 @@ POLL_S = 0.1
 
 SERVE_ARGS = ("serve", "--hostname", "127.0.0.1", "--port", "0")
 """A server on a port the system picks, so it never takes the live service's fixed one, and on the loopback address,
-so a server holding a live key answers this machine alone. 2.4.2 listens there by default, but a host's CLI version
+so a server holding a live key answers this machine alone. 2.5.1 listens there by default, but a host's CLI version
 moves with its arm."""
 
 type ServerEnd = Literal["stopped", "killed", "not running", "not this host's"]
@@ -150,12 +159,12 @@ class Build:
     base_sha256: str
     integration: str
     """The provider whose one API-key row the host takes."""
-    omh_package: str | None
-    omh_cache: Path
+    omh_repo: Path | None
+    """The local omh clone a commit arm's tree is archived from; an arm on a bundle or on no OMH needs none."""
     live_store: Path
     tools: tuple[str, ...]
     search_path: str
-    """The maintainer's `PATH`: where `tools` and `npm` are found."""
+    """The maintainer's `PATH`: where `tools`, `npm` and `bun` are found."""
     env: Mapping[str, str]
 
 
@@ -200,7 +209,7 @@ def read(home: Home) -> HostRecord:
         raise FormatError(home.record, "", f"not valid JSON: {error}") from error
 
 
-def up(home: Home, build: Build, *, cli_root: Path) -> HostRecord:
+def up(home: Home, build: Build, *, cli_root: Path, omh_root: Path) -> HostRecord:
     """Build the host, take its credential row and start its server. A step that fails is cleaned up by `down`,
     which stops what was started and proves the credential row gone.
 
@@ -215,13 +224,13 @@ def up(home: Home, build: Build, *, cli_root: Path) -> HostRecord:
         )
     row = credential.find(build.live_store, build.integration)
     tools = _resolve_tools(build.tools, build.search_path)
-    omh_source, omh_target, omh = _omh_source(build, home)
-    config = config_of(home, build.arm, build.base, build.omh_package)
+    source = _omh_source(build)
+    config = config_of(home, build.arm, build.base, omh_root)
     record = HostRecord(
         arm=str(build.arm_path),
         arm_sha256=build.arm_sha256,
         opencode=build.arm.opencode,
-        omh=omh,
+        omh=source.omh,
         base_sha256=build.base_sha256,
         config_sha256=hashlib.sha256(config).hexdigest(),
     )
@@ -229,7 +238,7 @@ def up(home: Home, build: Build, *, cli_root: Path) -> HostRecord:
         (home.path / directory).mkdir(parents=True)
     _write_record(home, record)
     try:
-        _stage_omh(omh_source, omh_target, omh)
+        _stage_omh(home, source, omh_root, build.search_path)
         home.config.parent.mkdir(parents=True, exist_ok=True)
         home.config.write_bytes(config)
         _link(home, _stage_cli(cli_root, build.arm.opencode, build.search_path), tools)
@@ -245,11 +254,17 @@ def up(home: Home, build: Build, *, cli_root: Path) -> HostRecord:
         raise
 
 
-def config_of(home: Home, arm: Arm, base: Mapping[str, JsonValue], omh_package: str | None) -> bytes:
-    """The `opencode.jsonc` `up` writes into `home` for `arm` on `base`, byte for byte: what `check` hashes to tell
-    whether the host was built from the arm and the config base as they are now."""
-    spec = rules.plugin_spec(arm, package=omh_package, bundle_dir=home.bundle)
-    return _render(rules.host_config(arm, base, spec))
+def config_of(home: Home, arm: Arm, base: Mapping[str, JsonValue], omh_root: Path) -> bytes:
+    """The `opencode.jsonc` `up` writes into `home` for `arm` on `base`, with omh commits staged under `omh_root`,
+    byte for byte: what `check` hashes to tell whether the host was built from the arm and the config base as they are
+    now."""
+    return _render(rules.host_config(arm, base, plugin_dir(home, arm, omh_root)))
+
+
+def plugin_dir(home: Home, arm: Arm, omh_root: Path) -> Path | None:
+    """Where the host at `home` loads `arm`'s OMH from, with omh commits staged under `omh_root`."""
+    found = rules.plugin_dir(arm, trees=omh_root, bundle=home.bundle)
+    return None if found is None else Path(found)
 
 
 def served(home: Home, record: HostRecord, env: Mapping[str, str]) -> Served:
@@ -344,28 +359,87 @@ def tree_hash(directory: Path) -> str:
     return digest.hexdigest()
 
 
-def _omh_source(build: Build, home: Home) -> tuple[Path, Path, OmhRelease | HostBundle]:
-    """Where the host's OMH is copied from, where it goes in the home, and how its record names it. A release goes
-    into the host's own npm cache, where the host finds it without fetching: its fetch would have no registry token."""
-    if isinstance(build.arm.omh, OmhRelease):
-        if build.omh_package is None:
-            raise HostError("an arm on an OMH release needs the config's [host] omh_package")
-        package = f"{build.omh_package}@{build.arm.omh.version}"
-        source = build.omh_cache / package
-        if not source.is_dir():
-            raise HostError(f"OMH {build.arm.omh.version} is not in the OMH npm cache at {source}")
-        return source, home.path / "cache" / "opencode" / "npm" / package, build.arm.omh
-    source = Path(build.arm.omh.dist)
-    if not (source / "index.js").is_file():
-        raise HostError(f"the arm's bundle {source} holds no index.js: build it first")
-    return source, home.bundle, HostBundle(source=str(source), tree_hash=tree_hash(source))
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _OmhSource:
+    """What a host's OMH is staged from, checked before anything is built, and how its record names it."""
+
+    omh: OmhCommit | HostBundle | None
+    path: Path | None = None
+    """The omh clone a commit is archived from, or the arm's bundle."""
+    bun: Path | None = None
+    """The `bun` a commit's dependencies are installed with."""
 
 
-def _stage_omh(source: Path, target: Path, omh: OmhRelease | HostBundle) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source, target, symlinks=True)
-    if isinstance(omh, HostBundle) and (copied := tree_hash(target)) != omh.tree_hash:
-        raise HostError(f"the bundle {source} changed while it was copied ({omh.tree_hash[:12]}, then {copied[:12]})")
+def _omh_source(build: Build) -> _OmhSource:
+    match build.arm.omh:
+        case None:
+            return _OmhSource(omh=None)
+        case OmhCommit(commit=commit) as omh:
+            if build.omh_repo is None:
+                raise HostError("an arm on an omh commit needs the config's [host] omh_repo: a local clone of omh")
+            if (bun := shutil.which("bun", path=build.search_path)) is None:
+                raise HostError("bun is not on your PATH: a host on an omh commit installs its dependencies with it")
+            try:
+                held = git.has_commit(build.omh_repo, commit)
+            except git.NotARepository as error:
+                raise HostError(f"[host] omh_repo: {error}") from error
+            if not held:
+                raise HostError(f"the omh clone at {build.omh_repo} holds no commit {commit}: fetch it there first")
+            return _OmhSource(omh=omh, path=build.omh_repo, bun=Path(bun))
+        case OmhBundle(dist=dist):
+            source = Path(dist)
+            if not (source / "index.js").is_file():
+                raise HostError(f"the arm's bundle {source} holds no index.js: build it first")
+            return _OmhSource(omh=HostBundle(source=str(source), tree_hash=tree_hash(source)), path=source)
+
+
+def _stage_omh(home: Home, source: _OmhSource, omh_root: Path, search_path: str) -> None:
+    match source:
+        case _OmhSource(omh=OmhCommit(commit=commit), path=Path() as repo, bun=Path() as bun):
+            _stage_commit(omh_root, repo, commit, bun, search_path)
+        case _OmhSource(omh=HostBundle(tree_hash=staged), path=Path() as dist):
+            home.bundle.parent.mkdir()
+            shutil.copytree(dist, home.bundle, symlinks=True)
+            if (copied := tree_hash(home.bundle)) != staged:
+                raise HostError(f"the bundle {dist} changed while it was copied ({staged[:12]}, then {copied[:12]})")
+        case _:
+            pass
+
+
+def _stage_commit(omh_root: Path, repo: Path, commit: str, bun: Path, search_path: str) -> None:
+    """The tree of `commit`, archived from `repo` into `omh_root` the first time a host asks for it, then its locked
+    dependencies installed by bun with lifecycle scripts off. The tree is the commit's, whatever the clone's work tree
+    holds; it moves into place whole, and bun links only within it."""
+    staged = omh_root / commit
+    if staged.is_dir():
+        return
+    omh_root.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{commit}.", dir=omh_root))
+    archive = staging.with_name(f"{staging.name}.tar")
+    try:
+        try:
+            git.archive(repo, commit, archive)
+        except git.GitError as error:
+            raise HostError(str(error)) from error
+        with tarfile.open(archive) as tar:
+            tar.extractall(staging, filter="data")
+        if not (staging / rules.OMH_PLUGIN / "package.json").is_file():
+            raise HostError(f"omh commit {commit[:12]} holds no {rules.OMH_PLUGIN}/package.json: not one of omh v0")
+        done = proc.run(
+            [str(bun), "install", "--frozen-lockfile", "--ignore-scripts"],
+            timeout_s=BUN_TIMEOUT_S,
+            cwd=staging,
+            # Its own HOME and a cache of its own: no maintainer npmrc or bunfig, nor any token of theirs, reaches it.
+            env={"PATH": search_path, "HOME": str(staging), "BUN_INSTALL_CACHE_DIR": str(omh_root / ".bun")},
+        )
+        if done.returncode != 0:
+            raise HostError(f"bun install in omh commit {commit[:12]} exited {done.returncode}: {_tail(done.stderr)}")
+        staging.rename(staged)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    finally:
+        archive.unlink(missing_ok=True)
 
 
 def _stage_cli(cli_root: Path, version: str, search_path: str) -> Path:
@@ -546,17 +620,12 @@ def _write_record(home: Home, record: HostRecord) -> HostRecord:
 
 
 def _record_json(record: HostRecord) -> dict[str, JsonValue]:
-    omh: dict[str, JsonValue] = (
-        {"release": record.omh.version}
-        if isinstance(record.omh, OmhRelease)
-        else {"bundle": record.omh.source, "tree_hash": record.omh.tree_hash}
-    )
     value: dict[str, JsonValue] = {
         "schema_version": SCHEMA_VERSION,
         "arm": record.arm,
         "arm_sha256": record.arm_sha256,
         "opencode": record.opencode,
-        "omh": omh,
+        "omh": rules.omh_json(record.omh),
         "base_sha256": record.base_sha256,
         "config_sha256": record.config_sha256,
     }

@@ -276,7 +276,7 @@ class RunFacts:
     host: str
     opencode: str
     """The version the host's CLI reports."""
-    omh: OmhRelease | HostBundle
+    omh: OmhCommit | HostBundle | None
     config_sha256: str
     """The sha256 of the host's generated `opencode.jsonc`: OMH's options and the overlay show in nothing else."""
     agent: str
@@ -581,15 +581,15 @@ class Verdict:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class OmhRelease:
-    version: str
-    """A published OMH version, which the host loads from the OMH npm cache."""
+class OmhCommit:
+    commit: str
+    """A full commit id of the omh repo, which a host stages from the config's local clone, `[host] omh_repo`."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OmhBundle:
     dist: PurePath
-    """A built OMH `dist/`, such as a prompt candidate's branch build. `config.load_arm` makes it absolute."""
+    """A built OMH bundle's directory. `config.load_arm` makes it absolute."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -607,20 +607,21 @@ _EMPTY_TABLE: Mapping[str, JsonValue] = MappingProxyType({})
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Arm:
-    """One configuration to replay: a role, briefed one way, on one OpenCode host serving one OMH. Prices are not an
-    arm's: they are facts about a provider, so they belong once in the config, not in each arm."""
+    """One configuration to replay: a role, briefed one way, on one OpenCode host serving one OMH or none. Prices are
+    not an arm's: they are facts about a provider, so they belong once in the config, not in each arm."""
 
     name: str
     role: Role
     brief: BriefShape
     opencode: str
     """The OpenCode CLI version the scratch host runs."""
-    omh: OmhRelease | OmhBundle
+    omh: OmhCommit | OmhBundle | None
+    """None for OpenCode alone: the host loads no plugin."""
     limits: Limits
     model: str | None = None
     """A `provider/model` pin, applied as the host's `agents.<agent>.model`, so only the model moves."""
     omh_options: Mapping[str, JsonValue] = _EMPTY_TABLE
-    """OMH's plugin options, as the host's plugin entry passes them: the field's tier models and budgets."""
+    """OMH's plugin options, as the host's plugin entry passes them. Empty for an arm with no OMH."""
     overlay: Mapping[str, JsonValue] = _EMPTY_TABLE
     """Merged last into the host's generated `opencode.jsonc`, as written."""
 
@@ -661,7 +662,8 @@ class HostRecord:
     arm_sha256: str
     opencode: str
     """The OpenCode CLI version the host was staged with."""
-    omh: OmhRelease | HostBundle
+    omh: OmhCommit | HostBundle | None
+    """The OMH the host was staged with; None for OpenCode alone."""
     base_sha256: str
     """The sha256 of the config base the host's `opencode.jsonc` was built on."""
     config_sha256: str
@@ -699,7 +701,7 @@ class ServedAgent:
     """`provider/model`, with `#variant` where the host names one: the spelling a model pin uses."""
     system_sha256: str | None
     """The sha256 of the agent's `system` prompt, as the host serves it; None for an agent it serves none for, as
-    2.4.2 does for its own `build`, `general`, `plan` and `compaction`."""
+    2.5.1 does for some of its own, such as `build` and `plan`."""
     steps: int | None = None
     """The agent's step bound, where it has one."""
 

@@ -56,8 +56,6 @@ class HostConfig:
 
     live_store: Path
     """`store`: the live OpenCode store, read only for the one credential row a host takes."""
-    omh_cache: Path
-    """`omh_cache`: where the live OpenCode keeps the plugins it fetched, which a release arm's OMH is copied from."""
     search_path: str
     """The maintainer's `PATH`, which the host's tools are looked up on. Never the host's own `PATH`."""
     base: Path | None = None
@@ -65,8 +63,9 @@ class HostConfig:
     without one."""
     credential: str | None = None
     """`credential`: the provider whose API key a host takes when its arm pins no model."""
-    omh_package: str | None = None
-    """`omh_package`: OMH's npm package name, which a release arm needs."""
+    omh_repo: Path | None = None
+    """`omh_repo`: a local clone of omh, which a commit arm's tree is archived from. Read only: its work tree, its
+    branch and anything uncommitted never reach a host."""
     tools: tuple[str, ...] = DEFAULT_TOOLS
     """`tools`: the programs on `search_path` each host's `bin/` links."""
     env: Mapping[str, str] = dataclasses.field(default_factory=dict)
@@ -122,7 +121,6 @@ def defaults(env: Mapping[str, str] = os.environ) -> Config:
         temp_dirs=_temp_dirs(env),
         host=HostConfig(
             live_store=data_home / "opencode" / "opencode.db",
-            omh_cache=_xdg_home(env, "XDG_CACHE_HOME", Path(".cache")) / "opencode" / "npm",
             search_path=_search_path(env),
         ),
     )
@@ -195,7 +193,7 @@ def load_arm(path: Path) -> Arm:
     return arm
 
 
-HOST_KEYS = {"base", "credential", "omh_package", "omh_cache", "store", "tools", "env"}
+HOST_KEYS = {"base", "credential", "omh_repo", "store", "tools", "env"}
 PRICE_KEYS = ("input", "output", "cache_read", "cache_write")
 
 
@@ -249,11 +247,10 @@ def _host(table: dict[str, Any], default: HostConfig, path: Path) -> HostConfig:
         raise ConfigError(f"{path}: [host.env] cannot set {', '.join(refused)}: the host sets it for itself")
     return HostConfig(
         live_store=_root(table["store"], "host.store", path) if "store" in table else default.live_store,
-        omh_cache=_root(table["omh_cache"], "host.omh_cache", path) if "omh_cache" in table else default.omh_cache,
         search_path=default.search_path,
         base=_root(table["base"], "host.base", path) if "base" in table else None,
         credential=_name(table, "credential", path),
-        omh_package=_name(table, "omh_package", path),
+        omh_repo=_root(table["omh_repo"], "host.omh_repo", path) if "omh_repo" in table else None,
         tools=tuple(tools),
         env={name: str(Path(value).expanduser()) if value.startswith("~") else value for name, value in env.items()},
     )

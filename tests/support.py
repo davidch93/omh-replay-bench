@@ -29,7 +29,7 @@ from replay_bench.domain.model import (
     COMMIT_SOURCES,
     Applied,
     Call,
-    OmhRelease,
+    OmhCommit,
     Policy,
     RunFacts,
     RunManifest,
@@ -39,11 +39,12 @@ from replay_bench.domain.parse import parse_match
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FAKE_OPENCODE = Path(__file__).parent / "fake_opencode.py"
+FAKE_BUN = Path(__file__).parent / "fake_bun.py"
 FAKE_CLAUDE = Path(__file__).parent / "fake_claude.py"
 RUNS = ("alpha-run", "beta-run")
 """Run names no synthetic text holds by chance, so a scrub of them changes nothing else."""
 
-OPENCODE = "2.4.2"
+OPENCODE = "2.5.1"
 PROVIDER = "example-gateway"
 PIN = f"{PROVIDER}/model-large#high"
 PLANTED_KEY = "sk-planted-0123456789abcdef0123456789"
@@ -57,7 +58,10 @@ CREDENTIAL_TABLE = """CREATE TABLE `credential` (
   `time_updated` integer NOT NULL
 )"""
 
-ARM = f"""\
+
+def arm_text(commit: str) -> str:
+    """The machine's arm, on omh commit `commit`."""
+    return f"""\
 name = "example"
 role = "reviewer"
 brief = "blind"
@@ -66,7 +70,7 @@ brief = "blind"
 opencode = "{OPENCODE}"
 
 [omh]
-release = "4.9.0"
+commit = "{commit}"
 
 [omh.options]
 budgets = {{ ceilingUSD = 20 }}
@@ -78,6 +82,7 @@ pin = "{PIN}"
 timeout_s = 60
 budget_usd = 1
 """
+
 
 type Load = Callable[[str], dict[str, Any]]
 type Snapshot = dict[str, tuple[str, int]]
@@ -108,7 +113,7 @@ SEED_FACTS = RunFacts(
     brief="blind",
     host="example",
     opencode=OPENCODE,
-    omh=OmhRelease(version="4.9.0"),
+    omh=OmhCommit(commit="e" * 40),
     config_sha256="c" * 64,
     agent="reviewer",
     model=PIN,
@@ -302,15 +307,62 @@ def edit_json(path: Path, change: Callable[[Any], object]) -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class OmhClone:
+    """A synthetic local clone of omh, as `[host] omh_repo` names one: two commits, each holding the plugin package
+    an omh v0 tree holds, beside a work tree that holds what neither commit does. Never changed once built."""
+
+    path: Path
+    commits: tuple[str, str]
+    """The first commit, which the machine's arm pins, then a later one."""
+
+
+def make_omh_clone(path: Path) -> OmhClone:
+    git("init", "-q", "-b", "main", str(path))
+    files = {
+        "package.json": '{"name": "omh", "private": true, "workspaces": ["packages/*"]}\n',
+        "bun.lock": '{"lockfileVersion": 1}\n',
+        "packages/opencode2/package.json": '{"name": "@omh/opencode2", "exports": {".": "./src/index.ts"}}\n',
+    }
+    commits: list[str] = []
+    for name in ("first", "second"):
+        for relative, text in files.items() | {("packages/opencode2/src/index.ts", f'export const AT = "{name}";\n')}:
+            (path / relative).parent.mkdir(parents=True, exist_ok=True)
+            (path / relative).write_text(text, encoding="utf-8")
+        git("-C", str(path), "add", "-A")
+        git("-C", str(path), "commit", "-q", "-m", name)
+        commits.append(git("-C", str(path), "rev-parse", "HEAD"))
+    (path / "packages" / "opencode2" / "src" / "index.ts").write_text('export const AT = "uncommitted";\n')
+    (path / "scratch.txt").write_text("not committed\n", encoding="utf-8")
+    return OmhClone(path=path, commits=(commits[0], commits[1]))
+
+
+@dataclass(frozen=True, slots=True)
 class Machine:
     """A maintainer's machine as the host commands see it, all under one temporary directory: a config, a live store
-    holding the planted key beside rows a host never takes, an OMH npm cache, a config base, an arm, and the fake CLI
-    staged where `bench host up` looks for version 2.4.2."""
+    holding the planted key beside rows a host never takes, a local omh clone, a config base, an arm on the clone's
+    first commit, the fake CLI staged where `bench host up` looks for its version, and a fake `bun`, which the
+    `machine` fixture puts first on `PATH`."""
 
     root: Path
     hosts: Path
     live_store: Path
     arm: Path
+    omh: OmhClone
+
+    @property
+    def bun(self) -> Path:
+        """The directory that holds the fake `bun`."""
+        return self.root / "bun-bin"
+
+    def bun_calls(self) -> list[dict[str, Any]]:
+        """Each call of the fake `bun`, in order."""
+        calls = self.bun / "calls.jsonl"
+        if not calls.exists():
+            return []
+        return [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
+
+    def fail_bun(self, code: int = 1) -> None:
+        write_json(self.bun / "fake-bun.json", {"exit": code})
 
     def home(self, name: str = "example") -> Path:
         return self.hosts / name
@@ -327,13 +379,12 @@ class Machine:
 
     def config(self, *, hosts_root: str | None = None, booked_zero: tuple[str, ...] = (), **host: object) -> None:
         """Rewrite the config, with `hosts_root` in place of the machine's, the providers `booked_zero` books at $0,
-        and `host` replacing or adding `[host]` keys. The served model's list price is $1 a million tokens of each
-        kind."""
+        and `host` replacing or adding `[host]` keys, or with None leaving one out. The served model's list price is
+        $1 a million tokens of each kind."""
         root = self.root
         keys: dict[str, object] = {
             "base": str(root / "base.json"),
-            "omh_package": "@example-org/oh-my-hogwarts",
-            "omh_cache": str(root / "npm"),
+            "omh_repo": str(self.omh.path),
             "store": str(self.live_store),
             "tools": ["git"],
         } | host
@@ -344,7 +395,7 @@ class Machine:
             "[guard]",
             "patterns = []",
             "[host]",
-            *(f"{key} = {json.dumps(value)}" for key, value in keys.items()),
+            *(f"{key} = {json.dumps(value)}" for key, value in keys.items() if value is not None),
             "[host.env]",
             f"BENCH_SHARED_CACHE = {json.dumps(str(root / 'shared-cache'))}",
             "[fields]",
@@ -359,15 +410,19 @@ class Machine:
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def make_machine(root: Path) -> Machine:
+def make_machine(root: Path, omh: OmhClone) -> Machine:
     machine = Machine(
-        root=root, hosts=root / "state" / "hosts", live_store=root / "live" / "opencode.db", arm=root / "arm.toml"
+        root=root,
+        hosts=root / "state" / "hosts",
+        live_store=root / "live" / "opencode.db",
+        arm=root / "arm.toml",
+        omh=omh,
     )
-    machine.arm.write_text(ARM, encoding="utf-8")
+    machine.arm.write_text(arm_text(omh.commits[0]), encoding="utf-8")
     write_json(root / "base.json", {"providers": {PROVIDER: {"name": "Example"}}, "model": f"{PROVIDER}/model-small"})
-    omh = root / "npm" / "@example-org" / "oh-my-hogwarts@4.9.0" / "1" / "node_modules" / "dist"
-    omh.mkdir(parents=True)
-    (omh / "index.js").write_text("export default {};\n", encoding="utf-8")
+    machine.bun.mkdir()
+    (machine.bun / "bun").write_text(f"#!{sys.executable} -I\n" + FAKE_BUN.read_text(encoding="utf-8"), "utf-8")
+    (machine.bun / "bun").chmod(0o755)
     write_live_store(machine.live_store)
     binary = machine.hosts / ".cli" / OPENCODE / "node_modules" / "@opencode" / "cli-fake" / "bin" / "opencode"
     binary.parent.mkdir(parents=True)

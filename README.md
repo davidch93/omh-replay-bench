@@ -41,28 +41,45 @@ and `bench compare`. The walkthrough of one replay end to end lands with the v0 
 
 ## Hosts
 
+An arm is one configuration to replay: the role and how it is briefed, the OpenCode version, the OMH it loads, the
+model pin and the limits. [`arms/example.toml`](arms/example.toml) documents every key. Its `[omh]` table names the
+OMH:
+
+- **An omh commit.** `commit = "<sha>"`, in full: a v0 arm measures the OMH of that commit. A short id or a branch is
+  refused, since either can come to name another commit.
+- **No OMH.** An arm with no `[omh]` table runs OpenCode alone: its host loads no plugin, and every other fact (the
+  CLI version, the model pin, the overlay, the limits) is checked as for any other arm. Name such an arm
+  `none-<model>`, such as `none-example-model`; the name is a convention, never enforced.
+- **A bundle.** `bundle = "<path>"`, a built OMH bundle, kept for omh#32's artifact.
+
 An arm runs on a scratch OpenCode host of its own, under the hosts root (by default
-`$XDG_STATE_HOME/omh-replay-bench/hosts/`). An arm that pins a model or sets OMH's tier models names one of your
-providers, an internal name that stays out of this repo. So the arms you run live beside the runs, in the data
-root's `arms/`, and the repo holds only [`arms/example.toml`](arms/example.toml). A host never touches the live
-OpenCode service, its store or its config:
+`$XDG_STATE_HOME/omh-replay-bench/hosts/`). An arm that pins a model names one of your providers, an internal name
+that stays out of this repo. So the arms you run live beside the runs, in the data root's `arms/`, and the repo holds
+only the example. A host never touches the live OpenCode service, its store or its config:
 
 - it runs the CLI version its arm names, staged from npm once per version, never your own install;
+- it loads its arm's omh commit from a tree staged once per commit under the hosts root's `.omh/`: archived with
+  `git archive` from the local clone your config's `[host] omh_repo` names, so the clone's work tree never reaches
+  it, with its locked dependencies installed by `bun install --frozen-lockfile --ignore-scripts`. Every host on a
+  commit loads the same tree, so a run resumed on another of them rests on the same facts;
 - it runs with its own `HOME` and XDG homes, and a `PATH` of its `bin/` (the config's `[host] tools`) and the system's
   base utilities, with no `gh`, `glab` or `opencode` of yours on it (`bench run` adds the replay `gh`);
 - its `opencode.jsonc` is built from your config's `[host] base` (a JSON file that pins the provider block), OMH's
-  plugin entry with the arm's `[omh.options]`, the arm's model pin, and the arm's `[host.overlay]`;
+  plugin entry with the arm's `[omh.options]` (none for an arm on no OMH), the arm's model pin, and the arm's
+  `[host.overlay]`;
 - its store holds exactly one credential row, copied from the live store, which is only ever read: the active API-key
   row of the provider the arm's model pin names (or `[host] credential` for an arm with no pin).
 
 ```sh
-uv run bench host up <data>/arms/shipped.toml   # --name to run two hosts of one arm
-uv run bench host check shipped                 # what it serves: OMH, the agent's model and its prompt's sha256
+uv run bench host up <data>/arms/v0.toml   # --name to run two hosts of one arm
+uv run bench host check v0                 # what it serves: OMH's commit, the agent's model and its prompt's sha256
 uv run bench host list
-uv run bench host down shipped                  # --purge removes the home and its checkouts too
+uv run bench host down v0                  # --purge removes the home and its checkouts too
 ```
 
-`bench host check` fails when the host serves another CLI, OMH or model than the arm names, and when the arm and your
+`bench host check` names the omh commit the host was staged with, in full. It fails when the host serves another CLI,
+OMH or model than the arm names (an arm edited to name another commit included, and any plugin at all on a host of
+an arm on no OMH), and when the arm and your
 `[host] base` would now build another `opencode.jsonc` than the host was built with. Only that config shows an edit
 to `[omh.options]`, `[host.overlay]` or the base. An arm that differs only in its name or `[limits]` checks clean on
 the same host.
@@ -96,9 +113,9 @@ and findings under `runs/<run>/`. It needs your config's `[fields] roots`, where
 `[prices]` entry for the model the host serves: a run's spend and its budget are reckoned at list price.
 
 ```sh
-uv run bench host up <data>/arms/shipped.toml
-uv run bench run <data>/arms/shipped.toml gpt-2 --suite pooled --pilot 2   # two items, then the run's projected cost
-uv run bench run <data>/arms/shipped.toml gpt-2                             # the rest: a run resumes where it stopped
+uv run bench host up <data>/arms/v0.toml
+uv run bench run <data>/arms/v0.toml gpt-2 --suite pooled --pilot 2   # two items, then the run's projected cost
+uv run bench run <data>/arms/v0.toml gpt-2                             # the rest: a run resumes where it stopped
 ```
 
 - **Each item** gets a fresh checkout under the host's `work/`, holding only the history up to the reviewed head. A

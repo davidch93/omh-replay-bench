@@ -33,7 +33,7 @@ purpose, update the rule in the same commit.
 | --- | --- | --- |
 | domain | `domain/` | itself and the stdlib. No I/O, clock, environment or subprocess. |
 | roles | `roles/` | domain |
-| adapters | `adapters/` | domain and `proc.py`. `host.py` may also import `credential.py`, and `checkout.py` `git.py`. |
+| adapters | `adapters/` | domain and `proc.py`. `host.py` may also import `credential.py` and `git.py`, and `checkout.py` `git.py`. |
 | app | `config.py` | domain |
 | | `report.py` | domain: it renders scores, comparisons, a round's check, and a calibration's sheet and agreement, and reads nothing |
 | | `guard.py` | the stdlib |
@@ -100,7 +100,9 @@ Beside the runtime and layer rules above:
   that grades puts `tests/fake_claude.py` before it.
 - **Config.** A test that reads config points `XDG_CONFIG_HOME` at its own temporary directory, so it never reads the
   maintainer's config. A test of `bench host` uses the `machine` fixture, which points every XDG home there too: a
-  default the test's config leaves out would otherwise name the live OpenCode store.
+  default the test's config leaves out would otherwise name the live OpenCode store. It also puts `tests/fake_bun.py`
+  first on `PATH`, since a real `bun install` of an omh commit would reach the network, and names a synthetic omh clone
+  as `[host] omh_repo`.
 - **Isolation between tests.** Each test stands alone: no shared mutable state, no ordering between tests.
 - **Shared helpers.** Fixtures live in `tests/conftest.py`, and the helpers they share with test modules in
   `tests/support.py`, which a test imports by name.

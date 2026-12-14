@@ -18,7 +18,7 @@ from replay_bench.cli.common import (
     served_check,
 )
 from replay_bench.domain import host as host_rules
-from replay_bench.domain.model import Arm, HostRecord, OmhRelease, Served
+from replay_bench.domain.model import Arm, HostBundle, HostRecord, OmhCommit, Served
 from replay_bench.domain.parse import FormatError
 
 log = logging.getLogger(__name__)
@@ -43,7 +43,8 @@ def add(commands: Commands) -> None:
         "check",
         help="check what a host serves against an arm",
         description="Ask the host's server what it serves, print it, and exit 1 if it differs from the arm: the CLI "
-        "version, OMH's release or bundle, and the role's agent and its pinned model. It also exits 1 when the arm "
+        "version, OMH's commit or bundle (or no plugin, for an arm with no [omh]), and the role's agent and its pinned "
+        "model. It also exits 1 when the arm "
         "and the config's [host] base now build another opencode.jsonc than the host was built with, since OMH's "
         "options and the overlay show in nothing the host serves.",
     )
@@ -81,7 +82,9 @@ def _host_up(args: argparse.Namespace) -> int:
         log.error("host up: %s: set [roots] hosts elsewhere", refusal)
         return Exit.REFUSED
     try:
-        record = host.up(home, build, cli_root=loaded.hosts_root / host.CLI_CACHE)
+        record = host.up(
+            home, build, cli_root=loaded.hosts_root / host.CLI_CACHE, omh_root=loaded.hosts_root / host.OMH_CACHE
+        )
     except host.HostExists as error:
         log.error("host up: %s", error)
         return Exit.REFUSED
@@ -92,7 +95,7 @@ def _host_up(args: argparse.Namespace) -> int:
         return Exit.REFUSED
     server = record.server
     print(f"host {name} up at {server.url if server else '?'}, pid {server.pid if server else '?'}")
-    print(f"  {_omh_text(record)} on OpenCode {record.opencode}; credential {_credential_text(record)}")
+    print(f"  {_omh_text(record.omh)} on OpenCode {record.opencode}; credential {_credential_text(record)}")
     print(f"  next: bench host check {name}")
     return Exit.OK
 
@@ -104,7 +107,9 @@ def _build(loaded: config.Config, arm: Arm, arm_path: Path) -> host.Build:
         UsageError: the config lacks a value this arm needs, or its base file is unusable.
     """
     settings = loaded.host
-    base, base_sha256 = host_base(settings, arm)
+    base, base_sha256 = host_base(settings)
+    if isinstance(arm.omh, OmhCommit) and settings.omh_repo is None:
+        raise UsageError(f"arm {arm.name} loads an omh commit: name a local clone of omh, [host] omh_repo")
     try:
         arm_bytes = arm_path.read_bytes()
     except OSError as error:
@@ -119,8 +124,7 @@ def _build(loaded: config.Config, arm: Arm, arm_path: Path) -> host.Build:
         base=base,
         base_sha256=base_sha256,
         integration=integration,
-        omh_package=settings.omh_package,
-        omh_cache=settings.omh_cache,
+        omh_repo=settings.omh_repo,
         live_store=settings.live_store,
         tools=settings.tools,
         search_path=settings.search_path,
@@ -135,12 +139,12 @@ def _host_check(args: argparse.Namespace) -> int:
         home = host_home(loaded, args.name)
         record = host.read(home)
         arm = config.load_arm(args.arm or Path(record.arm))
-        base, _ = host_base(loaded.host, arm)
+        base, _ = host_base(loaded.host)
     except (FormatError, config.ConfigError, UsageError) as error:
         log.error("host check: %s", error)
         return Exit.USAGE
     try:
-        served, problems = served_check(loaded.host, arm, home, record, base)
+        served, problems = served_check(loaded, arm, home, record, base)
     except (host.HostError, proc.ProcError) as error:
         log.error("host check: %s", error)
         return Exit.FOUND
@@ -209,19 +213,19 @@ def _host_list(_args: argparse.Namespace) -> int:
             print(f"{name}: unreadable: {error}")
             continue
         held = "no store" if rows is None else f"{rows} credential row{'s' * (rows != 1)}"
-        print(f"{name}: {host.state(home, record)}, OpenCode {record.opencode}, {_omh_text(record)}, {held}")
+        print(f"{name}: {host.state(home, record)}, OpenCode {record.opencode}, {_omh_text(record.omh)}, {held}")
     return Exit.OK
 
 
 def _served_lines(name: str, record: HostRecord, arm: Arm, served: Served) -> list[str]:
     url = record.server.url if record.server else "?"
-    lines = [f"host {name} at {url}, checked against arm {arm.name}", f"  OpenCode {served.opencode}"]
+    staged = f"OMH commit {record.omh.commit}" if isinstance(record.omh, OmhCommit) else _omh_text(record.omh)
+    lines = [f"host {name} at {url}, checked against arm {arm.name}", f"  OpenCode {served.opencode}", f"  {staged}"]
     for plugin in served.plugins:
         if plugin.source != "builtin":
             named = plugin.version if plugin.source == "package" else plugin.path
-            lines.append(
-                f"  OMH {plugin.source} {named}: {plugin.status}{f' ({plugin.error})' if plugin.error else ''}"
-            )
+            error = f" ({plugin.error})" if plugin.error else ""
+            lines.append(f"  plugin {plugin.id or '?'}, {plugin.source} {named}: {plugin.status}{error}")
     agent = next((each for each in served.agents if each.id == host_rules.agent_of(arm)), None)
     if agent is not None:
         steps = f", steps {agent.steps}" if agent.steps is not None else ""
@@ -230,10 +234,8 @@ def _served_lines(name: str, record: HostRecord, arm: Arm, served: Served) -> li
     return lines
 
 
-def _omh_text(record: HostRecord) -> str:
-    if isinstance(record.omh, OmhRelease):
-        return f"OMH {record.omh.version}"
-    return f"OMH bundle {record.omh.tree_hash[:12]}"
+def _omh_text(omh: OmhCommit | HostBundle | None) -> str:
+    return "no OMH" if omh is None else f"OMH {host_rules.omh_shown(omh)}"
 
 
 def _credential_text(record: HostRecord) -> str:

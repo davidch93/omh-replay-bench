@@ -10,6 +10,7 @@ from typing import Literal
 
 from replay_bench.domain.checks import Problem
 from replay_bench.domain.fieldpaths import Tree, named, reached
+from replay_bench.domain.host import omh_shown
 from replay_bench.domain.model import (
     ROLE_AGENTS,
     Arm,
@@ -18,7 +19,7 @@ from replay_bench.domain.model import (
     Findings,
     HostBundle,
     HostRecord,
-    OmhRelease,
+    OmhCommit,
     Outcome,
     Price,
     RunFacts,
@@ -211,10 +212,8 @@ def _shown(value: object) -> str:
     match value:
         case None:
             return "none"
-        case OmhRelease(version=version):
-            return f"release {version}"
-        case HostBundle(tree_hash=tree_hash):
-            return f"bundle {tree_hash[:12]}"
+        case OmhCommit() | HostBundle():
+            return omh_shown(value)
         case str() if SHA256.fullmatch(value):
             return value[:12]
         case _:

@@ -1,5 +1,5 @@
-"""What a scratch host is built from and what it must serve: its generated config, the provider whose key it takes,
-the paths it refuses to live under, and each way what it serves can differ from its arm.
+"""What a scratch host is built from and what it must serve: its generated config, where it loads OMH from, the
+provider whose key it takes, the paths it refuses to live under, and each way what it serves can differ from its arm.
 
 Pure: `adapters/host.py` does the building, and asks this module what to build and whether the result fits.
 """
@@ -9,7 +9,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import PurePath
 
 from replay_bench.domain.checks import Problem
-from replay_bench.domain.model import ROLE_AGENTS, Arm, HostBundle, HostRecord, JsonValue, OmhRelease, Served
+from replay_bench.domain.model import (
+    ROLE_AGENTS,
+    Arm,
+    HostBundle,
+    HostRecord,
+    JsonValue,
+    OmhBundle,
+    OmhCommit,
+    Served,
+    ServedPlugin,
+)
 
 CONFIG_SCHEMA = "https://opencode.ai/config.json"
 
@@ -25,10 +35,13 @@ LISTENING = re.compile(r"listening on (http://\S+)", re.IGNORECASE)
 named."""
 
 CLI_VERSION = re.compile(r"v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$")
-"""The version at the end of `opencode --version`'s output, which 2.4.2 prints as `opencode v2.4.2`."""
+"""The version at the end of `opencode --version`'s output, which 2.5.1 prints as `opencode v2.5.1`, as 2.4.2 did."""
 
 LOADED = ("active", "failed")
 """The plugin states that end a load."""
+
+OMH_PLUGIN = PurePath("packages", "opencode2")
+"""Where an omh tree holds its OpenCode plugin: the package a host on an omh commit loads, from its sources."""
 
 
 def agent_of(arm: Arm) -> str:
@@ -41,22 +54,27 @@ def credential_integration(arm: Arm, default: str | None) -> str | None:
     return arm.model.split("/", 1)[0] if arm.model is not None else default
 
 
-def plugin_spec(arm: Arm, *, package: str | None, bundle_dir: PurePath) -> str:
-    """The host's plugin entry for OMH: the release's npm spec, or the host's own copy of the bundle as a `file://`
-    path. A release needs `package`, which only the config names."""
-    if isinstance(arm.omh, OmhRelease):
-        if package is None:
-            raise ValueError("a release needs the OMH package name")
-        return f"{package}@{arm.omh.version}"
-    return f"file://{bundle_dir}"
+def plugin_dir(arm: Arm, *, trees: PurePath, bundle: PurePath) -> PurePath | None:
+    """Where a host loads `arm`'s OMH from: the plugin package of the commit's tree among the staged `trees`, one
+    directory per commit, or the host's own copy of the bundle at `bundle`; None for OpenCode alone. Every host on a
+    commit loads the same path, so it builds the same config."""
+    match arm.omh:
+        case OmhCommit(commit=commit):
+            return trees / commit / OMH_PLUGIN
+        case OmhBundle():
+            return bundle
+        case None:
+            return None
 
 
-def host_config(arm: Arm, base: Mapping[str, JsonValue], spec: str) -> dict[str, JsonValue]:
-    """The host's `opencode.jsonc`: `base`, then OMH's plugin entry with the arm's options, then the arm's model pin
-    on its role's agent, then the arm's overlay. A table merges key by key; any other value replaces the one before."""
+def host_config(arm: Arm, base: Mapping[str, JsonValue], plugin: PurePath | None) -> dict[str, JsonValue]:
+    """The host's `opencode.jsonc`: `base`, then OMH's plugin entry from `plugin` with the arm's options, where it
+    loads OMH, then the arm's model pin on its role's agent, then the arm's overlay. A table merges key by key; any
+    other value replaces the one before."""
     config: dict[str, JsonValue] = {"$schema": CONFIG_SCHEMA}
     config = merge(config, base)
-    config["plugin"] = [[spec, dict(arm.omh_options)]]
+    if plugin is not None:
+        config["plugins"] = [{"package": f"file://{plugin}", "options": dict(arm.omh_options)}]
     if arm.model is not None:
         config = merge(config, {"agents": {agent_of(arm): {"model": arm.model}}})
     return merge(config, arm.overlay)
@@ -109,15 +127,15 @@ def served_problems(
     served: Served,
     *,
     host: str,
-    bundle_dir: str,
+    plugin: PurePath | None,
     bundle_now: str | None,
     config_now: str,
 ) -> list[Problem]:
-    """Each way what host `host`, as `record` describes it, serves differently from what `arm` asks for. `bundle_dir`
-    is the host's copy of a bundle, and `bundle_now` the tree hash of the arm's bundle as it is now, None for a release
-    arm. `config_now` is the sha256 of the `opencode.jsonc` the arm builds on the config base as it is now: OMH's
-    options, the overlay and the base reach nothing the host serves, so only the config it was built with shows them.
-    No problem means a run of the arm on this host replays the arm."""
+    """Each way what host `host`, as `record` describes it, serves differently from what `arm` asks for. `plugin` is
+    where the host loads the arm's OMH from, as `plugin_dir` gives it, and `bundle_now` the tree hash of the arm's
+    bundle as it is now, None for any other arm. `config_now` is the sha256 of the `opencode.jsonc` the arm builds on
+    the config base as it is now: OMH's options, the overlay and the base reach nothing the host serves, so only the
+    config it was built with shows them. No problem means a run of the arm on this host replays the arm."""
     where = f"host {host}"
     problems: list[Problem] = []
     if served.opencode != arm.opencode:
@@ -130,7 +148,7 @@ def served_problems(
             f"{config_now[:12]}: bench host down, then up"
         )
         problems.append(Problem(rule="config-differs", where=where, detail=detail))
-    problems += _omh_problems(arm, record, served, where, bundle_dir=bundle_dir, bundle_now=bundle_now)
+    problems += _omh_problems(arm, record, served, where, plugin=plugin, bundle_now=bundle_now)
     agent = agent_of(arm)
     found = next((served_agent for served_agent in served.agents if served_agent.id == agent), None)
     if found is None:
@@ -142,27 +160,63 @@ def served_problems(
     return problems
 
 
+def omh_shown(omh: OmhCommit | OmhBundle | HostBundle | None) -> str:
+    """An OMH as a line names it: a commit, or a host's copy of a bundle, by its first 12 digits; an arm's bundle by
+    its path; `none` for OpenCode alone."""
+    match omh:
+        case OmhCommit(commit=commit):
+            return f"commit {commit[:12]}"
+        case HostBundle(tree_hash=tree_hash):
+            return f"bundle {tree_hash[:12]}"
+        case OmhBundle(dist=dist):
+            return f"bundle {dist}"
+        case None:
+            return "none"
+
+
+def omh_json(omh: OmhCommit | HostBundle | None) -> JsonValue:
+    """A staged OMH as a host's record and a run's manifest write it: null for none."""
+    match omh:
+        case OmhCommit(commit=commit):
+            return {"commit": commit}
+        case HostBundle(source=source, tree_hash=staged):
+            return {"bundle": source, "tree_hash": staged}
+        case None:
+            return None
+
+
 def _omh_problems(
-    arm: Arm, record: HostRecord, served: Served, where: str, *, bundle_dir: str, bundle_now: str | None
+    arm: Arm, record: HostRecord, served: Served, where: str, *, plugin: PurePath | None, bundle_now: str | None
 ) -> list[Problem]:
-    loaded = [plugin for plugin in served.plugins if plugin.source != "builtin"]
+    loaded = [each for each in served.plugins if each.source != "builtin"]
+    if arm.omh is None:
+        if not loaded:
+            return []
+        named = ", ".join(map(_named, loaded))
+        return [Problem(rule="plugin-loaded", where=where, detail=f"serves {named}: the arm runs OpenCode alone")]
     if len(loaded) != 1:
-        named = ", ".join(plugin.target or plugin.path or plugin.source for plugin in loaded) or "none"
+        named = ", ".join(map(_named, loaded)) or "none"
         return [Problem(rule="omh-missing", where=where, detail=f"serves one plugin beside its built-ins, not {named}")]
-    plugin = loaded[0]
-    if plugin.status != "active":
-        reason = f": {plugin.error}" if plugin.error else ""
-        return [Problem(rule="omh-failed", where=where, detail=f"OMH is {plugin.status}{reason}")]
-    if isinstance(arm.omh, OmhRelease):
-        if plugin.source != "package" or plugin.version != arm.omh.version:
-            serves = f"release {plugin.version}" if plugin.source == "package" else f"a {plugin.source} build"
-            return [Problem(rule="omh-differs", where=where, detail=f"serves {serves}, arm OMH {arm.omh.version}")]
-        return []
-    if plugin.source != "local" or plugin.path != bundle_dir or not isinstance(record.omh, HostBundle):
-        serves = f"release {plugin.version}" if plugin.source == "package" else f"{plugin.source} {plugin.path}"
-        return [Problem(rule="omh-differs", where=where, detail=f"serves {serves}, not its copy of the arm's bundle")]
-    if bundle_now != record.omh.tree_hash:
-        now = bundle_now[:12] if bundle_now else "gone"
-        detail = f"serves bundle {record.omh.tree_hash[:12]}, the arm's bundle is now {now}"
+    (omh,) = loaded
+    if omh.status != "active":
+        reason = f": {omh.error}" if omh.error else ""
+        return [Problem(rule="omh-failed", where=where, detail=f"OMH is {omh.status}{reason}")]
+    match arm.omh, record.omh:
+        case OmhCommit(commit=wanted), OmhCommit(commit=staged) if staged == wanted:
+            pass
+        case OmhBundle(), HostBundle(tree_hash=staged) if staged == bundle_now:
+            pass
+        case OmhBundle(), HostBundle(tree_hash=staged):
+            detail = f"serves bundle {staged[:12]}, the arm's bundle is now {bundle_now[:12] if bundle_now else 'gone'}"
+            return [Problem(rule="omh-differs", where=where, detail=detail)]
+        case _:
+            detail = f"serves {omh_shown(record.omh)}, arm {omh_shown(arm.omh)}"
+            return [Problem(rule="omh-differs", where=where, detail=detail)]
+    if omh.source != "local" or omh.path != str(plugin):
+        detail = f"serves {_named(omh)}, not the arm's OMH at {plugin}"
         return [Problem(rule="omh-differs", where=where, detail=detail)]
     return []
+
+
+def _named(plugin: ServedPlugin) -> str:
+    return f"{plugin.source} {plugin.target or plugin.path or plugin.id or 'plugin'}"

@@ -20,7 +20,7 @@ from replay_bench import cli, config
 from replay_bench.adapters import credential, proc
 from replay_bench.adapters import host as host_adapter
 
-from support import OTHER_KEYS, PLANTED_KEY, Machine, bench, snapshot, store_files, write_json
+from support import OPENCODE, OTHER_KEYS, PLANTED_KEY, Machine, bench, snapshot, store_files, write_json
 
 GONE_WITHIN_S = 10.0
 
@@ -222,11 +222,131 @@ def test_the_hosts_config_is_the_base_then_omhs_entry_then_the_pin(hosts: Machin
         "$schema": "https://opencode.ai/config.json",
         "providers": {"example-gateway": {"name": "Example"}},
         "model": "example-gateway/model-small",
-        "plugin": [["@example-org/oh-my-hogwarts@4.9.0", {"budgets": {"ceilingUSD": 20}}]],
+        "plugins": [
+            {
+                "package": f"file://{hosts.hosts / '.omh' / hosts.omh.commits[0] / 'packages' / 'opencode2'}",
+                "options": {"budgets": {"ceilingUSD": 20}},
+            }
+        ],
         "agents": {"reviewer": {"model": "example-gateway/model-large#high"}},
     }
-    staged = hosts.home() / "cache" / "opencode" / "npm" / "@example-org" / "oh-my-hogwarts@4.9.0"
-    assert (staged / "1" / "node_modules" / "dist" / "index.js").is_file()
+
+
+def test_up_stages_the_arms_commit_once_from_the_omh_clone_with_its_locked_dependencies(
+    hosts: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BENCH_PLANTED_SECRET", "x")
+    first = hosts.omh.commits[0]
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert bench("host", "up", hosts.arm, "--name", "second") == cli.Exit.OK
+
+    trees = hosts.hosts / ".omh"
+    assert [path.name for path in trees.iterdir()] == [first]
+    tree = trees / first
+    assert (tree / "packages" / "opencode2" / "src" / "index.ts").read_text() == 'export const AT = "first";\n'
+    assert not (tree / "scratch.txt").exists()
+    assert not (tree / ".git").exists()
+    assert (tree / "node_modules" / ".fake-bun").is_file()
+    [call] = hosts.bun_calls()
+    staging = Path(call["cwd"])
+    assert (call["argv"], staging.parent, staging.name.startswith(f".{first}.")) == (
+        ["install", "--frozen-lockfile", "--ignore-scripts"],
+        trees,
+        True,
+    )
+    assert (call["env"]["HOME"], call["env"]["BUN_INSTALL_CACHE_DIR"]) == (str(staging), str(trees / ".bun"))
+    assert "BENCH_PLANTED_SECRET" not in call["env"]
+    record = json.loads((hosts.home() / "host.json").read_text(encoding="utf-8"))
+    assert record["omh"] == {"commit": first}
+    config = hosts.home() / "config" / "opencode" / "opencode.jsonc"
+    assert config.read_bytes() == (hosts.home("second") / "config" / "opencode" / "opencode.jsonc").read_bytes()
+
+
+def test_check_names_the_commit_its_host_serves_and_fails_once_the_arm_names_another(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = hosts.omh.commits
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    capsys.readouterr()
+    assert bench("host", "check", "example") == cli.Exit.OK
+    assert f"  OMH commit {first}\n" in capsys.readouterr().out
+
+    hosts.arm.write_text(hosts.arm.read_text(encoding="utf-8").replace(first, second), encoding="utf-8")
+
+    assert bench("host", "check", "example") == cli.Exit.FOUND
+    out = capsys.readouterr().out
+    assert f"  OMH commit {first}\n" in out
+    assert f"host example: omh-differs: serves commit {first[:12]}, arm commit {second[:12]}" in out
+
+
+def test_an_arm_on_no_omh_loads_no_plugin_and_its_check_passes(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    alone = hosts.root / "none-model-large.toml"
+    text = hosts.arm.read_text(encoding="utf-8")
+    omh = text[text.index("[omh]") : text.index("[model]")]
+    alone.write_text(text.replace(omh, "").replace('name = "example"', 'name = "none-model-large"'), "utf-8")
+    assert bench("host", "up", alone) == cli.Exit.OK
+    home = hosts.home("none-model-large")
+
+    written = json.loads((home / "config" / "opencode" / "opencode.jsonc").read_text(encoding="utf-8"))
+    assert "plugins" not in written
+    assert not (hosts.hosts / ".omh").exists()
+    assert hosts.bun_calls() == []
+    assert json.loads((home / "host.json").read_text(encoding="utf-8"))["omh"] is None
+    capsys.readouterr()
+    assert bench("host", "check", "none-model-large") == cli.Exit.OK
+    assert "  no OMH\n" in capsys.readouterr().out
+
+    hosts.fake(stray=True)
+    assert bench("host", "check", "none-model-large") == cli.Exit.FOUND
+    out = capsys.readouterr().out
+    assert "host none-model-large: plugin-loaded: serves local /elsewhere/stray: the arm runs OpenCode alone" in out
+
+
+def test_up_refuses_a_commit_the_omh_clone_does_not_hold_before_building_anything(
+    hosts: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    absent = "f" * 40
+    first = hosts.omh.commits[0]
+    hosts.arm.write_text(hosts.arm.read_text(encoding="utf-8").replace(first, absent), encoding="utf-8")
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert f"the omh clone at {hosts.omh.path} holds no commit {absent}: fetch it there first" in caplog.text
+    assert not hosts.home().exists()
+
+
+def test_up_refuses_a_commit_arm_when_the_config_names_no_omh_clone(
+    hosts: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    hosts.config(omh_repo=None)
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.USAGE
+    assert "name a local clone of omh, [host] omh_repo" in caplog.text
+    assert not hosts.home().exists()
+
+
+def test_up_refuses_a_commit_arm_when_no_bun_is_on_the_path(
+    hosts: Machine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert "bun is not on your PATH" in caplog.text
+    assert not hosts.home().exists()
+
+
+def test_a_failed_bun_install_leaves_no_server_running_and_no_key_in_the_store(
+    hosts: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    hosts.fail_bun()
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert "bun install in omh commit" in caplog.text
+    assert "lockfile is frozen" in caplog.text
+    assert list((hosts.hosts / ".omh").iterdir()) == []
+    assert servers(hosts.root) == []
+    assert holding_the_key(host_store(hosts)) == []
 
 
 @pytest.mark.parametrize(
@@ -252,13 +372,11 @@ def test_check_fails_naming_how_the_host_differs_from_its_arm(
 def test_check_against_another_arm_names_what_differs(hosts: Machine, capsys: pytest.CaptureFixture[str]) -> None:
     assert bench("host", "up", hosts.arm) == cli.Exit.OK
     other = hosts.root / "other.toml"
-    other.write_text(
-        hosts.arm.read_text(encoding="utf-8").replace('release = "4.9.0"', 'release = "4.8.0"'), encoding="utf-8"
-    )
+    other.write_text(hosts.arm.read_text(encoding="utf-8").replace(OPENCODE, "2.5.2"), encoding="utf-8")
     capsys.readouterr()
 
     assert bench("host", "check", "example", "--arm", other) == cli.Exit.FOUND
-    assert "omh-differs: serves release 4.9.0, arm OMH 4.8.0" in capsys.readouterr().out
+    assert f"opencode-version: serves {OPENCODE}, arm 2.5.2" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("edited", ["options", "overlay", "base"])
@@ -306,7 +424,8 @@ def test_check_prints_the_served_agents_model_and_its_system_prompts_hash(
     assert bench("host", "check", "example") == cli.Exit.OK
     out = capsys.readouterr().out
     assert "agent reviewer: example-gateway/model-large#high, steps 50, system sha256 " in out
-    assert "OMH package 4.9.0: active" in out
+    tree = hosts.hosts / ".omh" / hosts.omh.commits[0]
+    assert f"  plugin omh, local {tree / 'packages' / 'opencode2'}: active\n" in out
 
 
 def test_a_bundle_host_serves_its_copy_and_check_fails_once_the_arms_bundle_changes(
@@ -316,7 +435,9 @@ def test_a_bundle_host_serves_its_copy_and_check_fails_once_the_arms_bundle_chan
     dist.mkdir(parents=True)
     (dist / "index.js").write_text("export default {};\n", encoding="utf-8")
     hosts.arm.write_text(
-        hosts.arm.read_text(encoding="utf-8").replace('release = "4.9.0"', f"bundle = {json.dumps(str(dist))}"),
+        hosts.arm.read_text(encoding="utf-8").replace(
+            f'commit = "{hosts.omh.commits[0]}"', f"bundle = {json.dumps(str(dist))}"
+        ),
         encoding="utf-8",
     )
     assert bench("host", "up", hosts.arm) == cli.Exit.OK
@@ -422,8 +543,8 @@ def test_list_shows_each_hosts_state_and_whether_it_holds_a_credential_row(
 
     assert bench("host", "list") == cli.Exit.OK
     assert capsys.readouterr().out.splitlines() == [
-        "example: up, OpenCode 2.4.2, OMH 4.9.0, 1 credential row",
-        "second: down, OpenCode 2.4.2, OMH 4.9.0, 0 credential rows",
+        f"example: up, OpenCode {OPENCODE}, OMH commit {hosts.omh.commits[0][:12]}, 1 credential row",
+        f"second: down, OpenCode {OPENCODE}, OMH commit {hosts.omh.commits[0][:12]}, 0 credential rows",
     ]
 
 
@@ -450,7 +571,7 @@ def bench_state(capsys: pytest.CaptureFixture[str]) -> str:
 def test_up_stages_the_cli_from_npm_when_its_version_is_not_staged(
     hosts: Machine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    staged = hosts.hosts / ".cli" / "2.4.2"
+    staged = hosts.hosts / ".cli" / OPENCODE
     package = hosts.root / "cli-fake"
     (staged / "node_modules" / "@opencode" / "cli-fake").rename(package)
     shutil.rmtree(staged)
@@ -459,13 +580,13 @@ def test_up_stages_the_cli_from_npm_when_its_version_is_not_staged(
 
     assert bench("host", "up", hosts.arm) == cli.Exit.OK
     assert (staged / "package.json").is_file()
-    assert [path.name for path in (hosts.hosts / ".cli").iterdir()] == ["2.4.2"]
+    assert [path.name for path in (hosts.hosts / ".cli").iterdir()] == [OPENCODE]
 
 
 def test_a_failed_npm_install_leaves_no_staged_cli(
     hosts: Machine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    shutil.rmtree(hosts.hosts / ".cli" / "2.4.2")
+    shutil.rmtree(hosts.hosts / ".cli" / OPENCODE)
     install(hosts, monkeypatch, "sys.exit('npm: planted failure')")
 
     assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED

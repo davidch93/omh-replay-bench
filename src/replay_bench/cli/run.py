@@ -146,7 +146,7 @@ def _prepare_run(loaded: config.Config, args: argparse.Namespace) -> _Prepared:
         name = args.host or arm.name
         home = host_home(loaded, name)
         record = host.read(home)
-        base, _ = host_base(loaded.host, arm)
+        base, _ = host_base(loaded.host)
         existing = _existing_run(root, args.run_id)
         attempts = store.attempts_of(root, args.run_id) if existing is not None else []
     except (config.ConfigError, FormatError, store.StoreError, OSError) as error:
@@ -350,7 +350,7 @@ def _served_agent(
         Ended: the host is not up (exit 1), or it serves other than the arm (exit 3).
     """
     try:
-        served, problems = served_check(loaded.host, arm, home, record, base)
+        served, problems = served_check(loaded, arm, home, record, base)
     except (host.HostError, proc.ProcError) as error:
         raise Ended(Exit.FOUND, str(error)) from error
     if problems:

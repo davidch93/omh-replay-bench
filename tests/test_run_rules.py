@@ -8,7 +8,7 @@ from pathlib import PurePath
 import pytest
 
 from replay_bench.domain import fieldpaths, parse, run
-from replay_bench.domain.model import Event, Finding, OmhRelease, Price, RunFacts, ToolCall, Usage
+from replay_bench.domain.model import Event, Finding, OmhCommit, Price, RunFacts, ToolCall, Usage
 
 from support import Load
 
@@ -18,8 +18,8 @@ FACTS = RunFacts(
     role="reviewer",
     brief="blind",
     host="shipped",
-    opencode="2.4.2",
-    omh=OmhRelease(version="4.9.0"),
+    opencode="2.5.1",
+    omh=OmhCommit(commit="1" * 40),
     config_sha256="c" * 64,
     agent="reviewer",
     model="provider-a/model-b#high",
@@ -98,14 +98,12 @@ def test_a_role_that_reached_its_items_own_field_tree_ends_contaminated_whatever
 
 
 def test_a_resume_names_each_fact_that_moved() -> None:
-    now = dataclasses.replace(
-        FACTS, model="provider-a/model-c", system_sha256="e" * 64, omh=OmhRelease(version="5.0.0")
-    )
+    now = dataclasses.replace(FACTS, model="provider-a/model-c", system_sha256="e" * 64, omh=OmhCommit(commit="2" * 40))
 
     problems = run.resume_problems(FACTS, 50, now, 40, run="r1")
 
     assert [problem.detail for problem in problems] == [
-        "OMH: ran release 4.9.0, now release 5.0.0",
+        f"OMH: ran commit {'1' * 12}, now commit {'2' * 12}",
         "model: ran provider-a/model-b#high, now provider-a/model-c",
         f"system prompt: ran {'d' * 12}, now {'e' * 12}",
         "step bound: ran 50, now 40",

@@ -16,34 +16,56 @@ from replay_bench.domain.model import (
     JsonValue,
     Limits,
     OmhBundle,
-    OmhRelease,
+    OmhCommit,
     Served,
     ServedAgent,
     ServedPlugin,
 )
 from replay_bench.domain.parse import FormatError, parse_host_base, parse_served
 
+COMMIT, OTHER_COMMIT = "1" * 40, "2" * 40
 ARM = Arm(
     name="example",
     role="reviewer",
     brief="blind",
-    opencode="2.4.2",
-    omh=OmhRelease(version="4.9.0"),
+    opencode="2.5.1",
+    omh=OmhCommit(commit=COMMIT),
     limits=Limits(timeout_s=60, budget_usd=1),
     model="gateway/model-large#high",
 )
+NONE_ARM = dataclasses.replace(ARM, name="none-model-large", omh=None)
 RECORD = HostRecord(
     arm="/arms/example.toml",
     arm_sha256="a" * 64,
-    opencode="2.4.2",
-    omh=OmhRelease(version="4.9.0"),
+    opencode="2.5.1",
+    omh=OmhCommit(commit=COMMIT),
     base_sha256="b" * 64,
     config_sha256="c" * 64,
 )
+TREES = PurePath("/hosts/.omh")
 BUNDLE_DIR = "/hosts/example/omh/dist"
-OMH = ServedPlugin(source="package", status="active", id="oh-my-hogwarts", target="@org/omh@4.9.0", version="4.9.0")
+BUILTIN = ServedPlugin(source="builtin", status="active", id="opencode.agent")
+OMH = ServedPlugin(source="local", status="active", id="omh", path=f"/hosts/.omh/{COMMIT}/packages/opencode2")
+STRAY = ServedPlugin(source="local", status="active", id="stray", path="/elsewhere/stray")
 REVIEWER = ServedAgent(id="reviewer", model="gateway/model-large#high", system_sha256="d" * 64, steps=50)
-SERVED = Served(opencode="2.4.2", plugins=(ServedPlugin(source="builtin", status="active"), OMH), agents=(REVIEWER,))
+SERVED = Served(opencode="2.5.1", plugins=(BUILTIN, OMH), agents=(REVIEWER,))
+
+
+def found(
+    served: Served,
+    arm: Arm = ARM,
+    record: HostRecord = RECORD,
+    bundle_now: str | None = None,
+    config_now: str = RECORD.config_sha256,
+) -> list[str]:
+    """Each problem as `bench host check` prints it."""
+    plugin = host.plugin_dir(arm, trees=TREES, bundle=PurePath(BUNDLE_DIR))
+    return [
+        str(problem)
+        for problem in host.served_problems(
+            arm, record, served, host="example", plugin=plugin, bundle_now=bundle_now, config_now=config_now
+        )
+    ]
 
 
 def problems(
@@ -53,10 +75,8 @@ def problems(
     bundle_now: str | None = None,
     config_now: str = RECORD.config_sha256,
 ) -> list[str]:
-    found = host.served_problems(
-        arm, record, served, host="example", bundle_dir=BUNDLE_DIR, bundle_now=bundle_now, config_now=config_now
-    )
-    return [problem.rule for problem in found]
+    """Each problem's rule."""
+    return [line.split(": ")[1] for line in found(served, arm, record, bundle_now, config_now)]
 
 
 def test_the_config_is_the_base_then_omh_then_the_pin_then_the_overlay() -> None:
@@ -71,7 +91,7 @@ def test_the_config_is_the_base_then_omh_then_the_pin_then_the_overlay() -> None
         "agents": {"title": {"x": 1}},
     }
 
-    assert host.host_config(arm, base, "@org/omh@4.9.0") == {
+    assert host.host_config(arm, base, PurePath("/hosts/.omh/1/packages/opencode2")) == {
         "$schema": host.CONFIG_SCHEMA,
         "providers": {"gateway": {"name": "Gateway"}},
         "model": "gateway/b",
@@ -79,8 +99,35 @@ def test_the_config_is_the_base_then_omh_then_the_pin_then_the_overlay() -> None
             "title": {"x": 1, "model": "gateway/small"},
             "reviewer": {"model": "gateway/model-large#high", "steps": 10},
         },
-        "plugin": [["@org/omh@4.9.0", {"budgets": {"ceilingUSD": 20}}]],
+        "plugins": [{"package": "file:///hosts/.omh/1/packages/opencode2", "options": {"budgets": {"ceilingUSD": 20}}}],
     }
+
+
+def test_an_arm_on_no_omh_lists_no_plugin() -> None:
+    config = host.host_config(NONE_ARM, {"model": "gateway/a"}, None)
+
+    assert config == {
+        "$schema": host.CONFIG_SCHEMA,
+        "model": "gateway/a",
+        "agents": {"reviewer": {"model": "gateway/model-large#high"}},
+    }
+
+
+@pytest.mark.parametrize(
+    ("omh", "plugin"),
+    [
+        (OmhCommit(commit=COMMIT), f"/hosts/.omh/{COMMIT}/packages/opencode2"),
+        (OmhBundle(dist=PurePath("/build/dist")), "/hosts/example/omh/dist"),
+        (None, None),
+    ],
+    ids=["commit", "bundle", "none"],
+)
+def test_a_host_loads_a_commit_from_its_staged_tree_and_a_bundle_from_its_own_copy(
+    omh: OmhCommit | OmhBundle | None, plugin: str | None
+) -> None:
+    found = host.plugin_dir(dataclasses.replace(ARM, omh=omh), trees=TREES, bundle=PurePath(BUNDLE_DIR))
+
+    assert (str(found) if found else None) == plugin
 
 
 @pytest.mark.parametrize(
@@ -120,8 +167,8 @@ def test_a_hosts_root_is_refused_inside_a_field_root(hosts_root: str, refused: b
     assert (reason is not None and "inside the field root /field" in reason) if refused else reason is None
 
 
-def test_the_cli_version_and_the_listening_url_read_as_opencode_2_4_2_prints_them() -> None:
-    assert host.cli_version("opencode v2.4.2\n") == "2.4.2"
+def test_the_cli_version_and_the_listening_url_read_as_opencode_2_5_1_prints_them() -> None:
+    assert host.cli_version("opencode v2.5.1\n") == "2.5.1"
     assert host.listening_url("starting\nserver listening on http://127.0.0.1:61340\n") == "http://127.0.0.1:61340"
 
 
@@ -132,15 +179,47 @@ def test_a_host_serving_its_arm_has_no_problem() -> None:
 @pytest.mark.parametrize(
     ("served", "rule"),
     [
-        (dataclasses.replace(SERVED, opencode="2.4.1"), "opencode-version"),
+        (dataclasses.replace(SERVED, opencode="2.5.0"), "opencode-version"),
         (dataclasses.replace(SERVED, agents=()), "agent-missing"),
-        (dataclasses.replace(SERVED, plugins=(OMH, dataclasses.replace(OMH, target="@x/y@1.0.0"))), "omh-missing"),
-        (dataclasses.replace(SERVED, plugins=(dataclasses.replace(OMH, version="4.8.0"),)), "omh-differs"),
+        (dataclasses.replace(SERVED, plugins=(BUILTIN,)), "omh-missing"),
+        (dataclasses.replace(SERVED, plugins=(BUILTIN, OMH, STRAY)), "omh-missing"),
+        (dataclasses.replace(SERVED, plugins=(BUILTIN, dataclasses.replace(OMH, status="failed"))), "omh-failed"),
+        (dataclasses.replace(SERVED, plugins=(BUILTIN, STRAY)), "omh-differs"),
     ],
-    ids=["cli", "agent", "two-plugins", "release"],
+    ids=["cli", "agent", "no-omh", "two-plugins", "failed", "elsewhere"],
 )
 def test_each_difference_from_the_arm_is_named(served: Served, rule: str) -> None:
     assert problems(served) == [rule]
+
+
+def test_a_host_staged_from_another_commit_than_the_arms_is_named_by_both() -> None:
+    record = dataclasses.replace(RECORD, omh=OmhCommit(commit=OTHER_COMMIT))
+
+    assert found(SERVED, record=record) == [
+        f"host example: omh-differs: serves commit {OTHER_COMMIT[:12]}, arm commit {COMMIT[:12]}"
+    ]
+
+
+def test_an_arm_on_no_omh_passes_on_a_host_serving_only_built_ins() -> None:
+    served = dataclasses.replace(SERVED, plugins=(BUILTIN,))
+
+    assert found(served, NONE_ARM, dataclasses.replace(RECORD, omh=None)) == []
+
+
+def test_an_arm_on_no_omh_names_any_plugin_its_host_loads() -> None:
+    served = dataclasses.replace(SERVED, plugins=(BUILTIN, STRAY))
+
+    assert found(served, NONE_ARM, dataclasses.replace(RECORD, omh=None)) == [
+        "host example: plugin-loaded: serves local /elsewhere/stray: the arm runs OpenCode alone"
+    ]
+
+
+def test_a_commit_arm_on_a_host_staged_with_no_omh_is_named() -> None:
+    served = dataclasses.replace(SERVED, plugins=(BUILTIN, OMH))
+
+    assert found(served, record=dataclasses.replace(RECORD, omh=None)) == [
+        f"host example: omh-differs: serves none, arm commit {COMMIT[:12]}"
+    ]
 
 
 def test_an_unpinned_arm_takes_whatever_model_its_agent_is_served() -> None:
@@ -158,7 +237,7 @@ def test_an_unpinned_arm_takes_whatever_model_its_agent_is_served() -> None:
         (ServedPlugin(source="local", status="active", path="/build/dist"), "e" * 64, ["omh-differs"]),
         (OMH, "e" * 64, ["omh-differs"]),
     ],
-    ids=["same", "rebuilt", "gone", "not-the-copy", "a-release"],
+    ids=["same", "rebuilt", "gone", "not-the-copy", "a-commits-tree"],
 )
 def test_a_bundle_host_serves_its_own_copy_of_the_arms_bundle_as_it_is_now(
     plugin: ServedPlugin, bundle_now: str | None, found: list[str]
@@ -184,7 +263,7 @@ def test_what_a_host_serves_parses_into_the_facts_a_run_rests_on() -> None:
         ],
     }
 
-    served = parse_served("2.4.2", plugins, agents, Path("host.json"))
+    served = parse_served("2.5.1", plugins, agents, Path("host.json"))
 
     assert served.plugins[1] == ServedPlugin(source="local", status="failed", path="/d", error="boom")
     assert [(agent.id, agent.model, agent.steps, agent.system_sha256) for agent in served.agents] == [
@@ -195,8 +274,12 @@ def test_what_a_host_serves_parses_into_the_facts_a_run_rests_on() -> None:
 
 @pytest.mark.parametrize(
     ("value", "names"),
-    [({"plugin": []}, "plugin: the host's plugin entry"), ({"model": float("nan")}, "model: nan has no JSON form")],
-    ids=["plugin", "nan"],
+    [
+        ({"plugin": []}, "plugin: a host's plugins are built"),
+        ({"plugins": []}, "plugins: a host's plugins are built"),
+        ({"model": float("nan")}, "model: nan has no JSON form"),
+    ],
+    ids=["plugin", "plugins", "nan"],
 )
 def test_a_config_base_is_refused_where_the_host_builds_the_key_or_json_cannot_hold_it(
     value: dict[str, object], names: str
