@@ -1,6 +1,6 @@
 """`bench host`: a scratch host comes up holding exactly one credential row, serves what its arm asks for or says how
-it differs, and goes down leaving no byte of that row's key in any of its store's files. Run against the fake CLI in
-`tests/fake_opencode.py`, on a machine of the test's own (`conftest.machine`)."""
+it differs, and goes down leaving no byte of what it signed in with in any file of its home. Run against the fake CLI
+in `tests/fake_opencode.py`, on a machine of the test's own (`conftest.machine`)."""
 
 import base64
 import contextlib
@@ -31,6 +31,7 @@ from support import (
     Machine,
     bench,
     holding_the_token,
+    install_claude,
     snapshot,
     store_files,
     write_json,
@@ -114,7 +115,6 @@ def test_a_host_on_claude_signs_in_with_the_setup_token_and_goes_down_leaving_no
 
     seen = json.loads((home / "state" / "fake-env.json").read_text(encoding="utf-8"))
     assert seen["CLAUDE_CODE_OAUTH_TOKEN"] == hashlib.sha256(PLANTED_TOKEN.encode()).hexdigest()
-    assert (home / "bin" / "claude").readlink() == (hosts.bun / "claude").resolve()
     assert holding_the_token(home) == ["claude-token"]  # so neither its record, its config nor its log holds it
     assert (home / "claude-token").stat().st_mode & 0o777 == 0o600
     with contextlib.closing(sqlite3.connect(host_store(hosts, name))) as connection:
@@ -124,6 +124,26 @@ def test_a_host_on_claude_signs_in_with_the_setup_token_and_goes_down_leaving_no
     assert bench("host", "down", name) == cli.Exit.OK
     assert "1 credential row deleted" in capsys.readouterr().out
     assert holding_the_token(home) == []
+
+
+def test_a_host_on_claude_stays_on_the_version_it_came_up_with_when_an_update_repoints_claude(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hosts.on_claude()
+    came_up_with, updated = hosts.root / "claude-old", hosts.root / "claude-new"
+    for version in (came_up_with, updated):
+        install_claude(version)
+    write_json(updated / "fake-claude.json", {"version": "2.1.999"})
+    on_path = hosts.bun / "claude"
+    on_path.unlink()
+    on_path.symlink_to(came_up_with / "claude")
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    on_path.unlink()
+    on_path.symlink_to(updated / "claude")
+    capsys.readouterr()
+    assert bench("host", "check", "example") == cli.Exit.OK
+    assert "Claude Code 2.1.326\n" in capsys.readouterr().out
 
 
 def test_a_failed_up_on_claude_leaves_no_token(hosts: Machine) -> None:

@@ -110,15 +110,13 @@ def test_a_resume_names_each_fact_that_moved() -> None:
     ]
 
 
-def test_runs_under_two_claude_code_versions_are_neither_resumed_nor_pooled_as_one() -> None:
-    ran = dataclasses.replace(FACTS, claude="2.1.326")
-    now = dataclasses.replace(FACTS, claude="2.1.347")
-    manifests = [(each, RunManifest(sets=(), facts=facts)) for each, facts in (("r1", ran), ("r2", now))]
-
-    assert [problem.detail for problem in run.resume_problems(ran, None, now, None, run="r1")] == [
-        "Claude Code: ran 2.1.326, now 2.1.347"
+def test_runs_under_two_claude_code_versions_are_not_pooled_as_one() -> None:
+    versions = (("r1", "2.1.326"), ("r2", "2.1.347"))
+    runs = [
+        (each, RunManifest(sets=(), facts=dataclasses.replace(FACTS, claude=version))) for each, version in versions
     ]
-    assert [problem.detail for problem in run.pooled_problems(manifests)] == [
+
+    assert [problem.detail for problem in run.pooled_problems(runs)] == [
         "Claude Code: 2.1.347, where run r1 ran 2.1.326"
     ]
 
