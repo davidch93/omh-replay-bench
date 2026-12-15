@@ -121,6 +121,17 @@ def loaded(served: Served) -> bool:
     return bool(served.plugins and served.agents) and all(plugin.status in LOADED for plugin in plugins)
 
 
+def unlisted(model: str, listed: Sequence[str]) -> str | None:
+    """Why a host that lists the models `listed` cannot run the pin `model`, naming the models of its provider it does
+    list; None where it can. A variant is the model's own, so the list names it without one."""
+    wanted = model.split("#", 1)[0]
+    if wanted in listed:
+        return None
+    provider = wanted.split("/", 1)[0]
+    offered = ", ".join(sorted(each for each in listed if each.split("/", 1)[0] == provider))
+    return f"does not list {wanted}, which the arm pins: it lists {offered or f'no model of {provider}'}"
+
+
 def served_problems(
     arm: Arm,
     record: HostRecord,

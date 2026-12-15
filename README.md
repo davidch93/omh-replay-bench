@@ -81,6 +81,9 @@ uv run bench host list
 uv run bench host down v0                  # --purge removes the home and its checkouts too
 ```
 
+`bench host up` returns once the server lists the model the arm pins. After two minutes without it, it exits 3 and names
+the models of that provider the server does list.
+
 `bench host check` names the omh commit the host was staged with, in full. It fails when the host serves another CLI,
 OMH or model than the arm names (an arm edited to name another commit included, and any plugin at all on a host of an
 arm on no OMH), and when the arm and your `[host] base` would now build another `opencode.jsonc` than the host was built

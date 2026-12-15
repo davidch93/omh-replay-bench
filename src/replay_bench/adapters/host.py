@@ -45,7 +45,13 @@ from replay_bench.domain.model import (
     OmhCommit,
     Served,
 )
-from replay_bench.domain.parse import SCHEMA_VERSION, FormatError, parse_host_record, parse_served
+from replay_bench.domain.parse import (
+    SCHEMA_VERSION,
+    FormatError,
+    parse_host_record,
+    parse_listed_models,
+    parse_served,
+)
 
 RECORD_FILE = "host.json"
 PASSWORD_FILE = "password"
@@ -65,7 +71,8 @@ VERSION_TIMEOUT_S = 60.0
 LISTEN_TIMEOUT_S = 60.0
 """From start to the listening line: a cold host takes a few seconds."""
 LOAD_TIMEOUT_S = 120.0
-"""From the first request in a directory to its plugins loaded: the host loads a directory lazily."""
+"""From the first request in a directory to its plugins loaded and its models listed: the host loads a directory lazily,
+and a provider may list its models only once it has asked another program for them."""
 STOP_GRACE_S = 10.0
 HTTP_TIMEOUT_S = 10.0
 POLL_S = 0.1
@@ -210,8 +217,8 @@ def read(home: Home) -> HostRecord:
 
 
 def up(home: Home, build: Build, *, cli_root: Path, omh_root: Path) -> HostRecord:
-    """Build the host, take its credential row and start its server. A step that fails is cleaned up by `down`,
-    which stops what was started and proves the credential row gone.
+    """Build the host, take its credential row, start its server and wait until that lists the arm's model. A step that
+    fails is cleaned up by `down`, which stops what was started and proves the credential row gone.
 
     Raises:
         HostExists: a host by that name has a home already.
@@ -249,7 +256,11 @@ def up(home: Home, build: Build, *, cli_root: Path, omh_root: Path) -> HostRecor
         record = _write_record(
             home, dataclasses.replace(record, credential=HostCredential(integration=build.integration, id=row.id))
         )
-        return _write_record(home, dataclasses.replace(record, server=_serve(home, build.env)))
+        server = _serve(home, build.env)
+        record = _write_record(home, dataclasses.replace(record, server=server))
+        if build.arm.model is not None:
+            _await_model(home, server, build.arm.model)
+        return record
     except BaseException as error:
         _abandon(home, build.live_store, error)
         raise
@@ -557,6 +568,24 @@ def _await_answer(url: str, password: str, directory: Path) -> None:
             if time.monotonic() >= deadline:
                 raise
             time.sleep(POLL_S)
+
+
+def _await_model(home: Home, server: HostServer, model: str) -> None:
+    """Wait until the server lists the pin `model`: it answers before its providers have listed theirs, and a run
+    started by then finds its model unavailable."""
+    password = home.password.read_text(encoding="utf-8").strip()
+    deadline = time.monotonic() + LOAD_TIMEOUT_S
+    while True:
+        answer = _get(server.url, password, "/api/model", home.check_directory)
+        try:
+            reason = rules.unlisted(model, parse_listed_models(answer, home.record))
+        except FormatError as error:
+            raise HostError(f"host {home.name} answered in a shape this tool does not read: {error}") from error
+        if reason is None:
+            return
+        if time.monotonic() >= deadline:
+            raise HostError(f"after {LOAD_TIMEOUT_S:g}s the host's server {reason}")
+        time.sleep(POLL_S)
 
 
 def _stop(home: Home, pid: int) -> ServerEnd:
