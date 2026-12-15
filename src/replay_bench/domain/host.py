@@ -35,7 +35,7 @@ LISTENING = re.compile(r"listening on (http://\S+)", re.IGNORECASE)
 named."""
 
 CLI_VERSION = re.compile(r"v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$")
-"""The version at the end of `opencode --version`'s output, which 2.5.1 prints as `opencode v2.5.1`, as 2.4.2 did."""
+"""The version at the end of `opencode --version`'s output, which 2.5.1 prints as `opencode v2.5.1`."""
 
 LOADED = ("active", "failed")
 """The plugin states that end a load."""

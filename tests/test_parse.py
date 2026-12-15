@@ -1,6 +1,6 @@
 """`domain.parse`: every file shape builds its typed value, and a file that does not fit is refused naming its field.
 
-The kits' item, labels and findings fixtures carry keys the engine does not read, as the real files do; they parse.
+The item, labels and findings fixtures carry keys the engine does not read, as the real files do; they parse.
 """
 
 import tomllib
@@ -347,8 +347,8 @@ SET_INFO = """\
 description = "Synthetic."
 
 [provenance]
-kind = "verifier-replay"
-source = "/srv/kits/first"
+kind = "test"
+source = "/srv/sources/first"
 imported = 2026-11-29
 source_hash = "{hash}"
 
@@ -361,7 +361,7 @@ def test_a_sets_file_parses() -> None:
     assert parse.parse_set_info(tomllib.loads(SET_INFO), PATH) == model.SetInfo(
         description="Synthetic.",
         provenance=model.Provenance(
-            kind="verifier-replay", source="/srv/kits/first", imported=date(2026, 11, 29), source_hash="ab" * 32
+            kind="test", source="/srv/sources/first", imported=date(2026, 11, 29), source_hash="ab" * 32
         ),
         policy=model.Policy(fixer_sources=("maintainer",)),
     )

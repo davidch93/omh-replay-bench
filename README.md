@@ -82,11 +82,10 @@ uv run bench host down v0                  # --purge removes the home and its ch
 ```
 
 `bench host check` names the omh commit the host was staged with, in full. It fails when the host serves another CLI,
-OMH or model than the arm names (an arm edited to name another commit included, and any plugin at all on a host of
-an arm on no OMH), and when the arm and your
-`[host] base` would now build another `opencode.jsonc` than the host was built with. Only that config shows an edit
-to `[omh.options]`, `[host.overlay]` or the base. An arm that differs only in its name or `[limits]` checks clean on
-the same host.
+OMH or model than the arm names (an arm edited to name another commit included, and any plugin at all on a host of an
+arm on no OMH), and when the arm and your `[host] base` would now build another `opencode.jsonc` than the host was built
+with. Only that config shows an edit to `[omh.options]`, `[host.overlay]` or the base. An arm that differs only in its
+name or `[limits]` checks clean on the same host.
 
 `bench host down` stops the server only if its recorded process is still this host's, deletes the credential row,
 vacuums the store and checks that the key's bytes are in none of its three files. If they are, it exits 1 and keeps
@@ -252,8 +251,8 @@ did not grade every run is refused.
 A side may pool runs of one arm as a comma list, with as many runs on each side:
 `bench compare gpt-2-1,gpt-2-2 gpt-1-1,gpt-1-2`. A side's hits on an item are summed over its runs and its defects
 counted once a run, so the sign test and the bootstrap still count items. An item is paired only where every run scored
-it. The report adds each run's own strict hits, so the spread between runs shows. Runs `bench run` ran on one side must
-share every fact a resume would check, the step bound included, or the compare exits 3.
+it. The report adds each run's own strict hits, so the spread between runs shows. The runs on one side must share
+every fact a resume would check, the step bound included, or the compare exits 3.
 
 ## Developing
 

@@ -1,6 +1,6 @@
-"""The reviewer's brief renders byte for byte as pinned here, shape by shape, points every path into the
-item's field checkout at the replay checkout, and refuses a brief that would name a field root anyway; its reply reads
-into findings."""
+"""The reviewer's brief renders byte for byte as pinned here, shape by shape, points every path into the item's field
+checkout at the replay checkout, and refuses a brief that would name a field root anyway; its reply reads into
+findings."""
 
 import json
 from pathlib import PurePath
@@ -57,7 +57,7 @@ def render(item: dict[str, Any], shape: model.BriefShape, *, synced: bool = Fals
 
 @pytest.fixture
 def item(document: Load) -> dict[str, Any]:
-    """The first set's item, whose ask, done claim and issue each name a path in its field checkout."""
+    """The first set's item, whose ask and issue each name a path in its field checkout."""
     item = document("item.first-set.json")
     quest = item["quests"][0]
     quest["ask"] += f" See {FIELD}/widgets/parse.py."

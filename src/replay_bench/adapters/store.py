@@ -11,25 +11,23 @@ A suite is a file, `suites/<suite>.toml`, whose `sets` lists set ids in order.
 
 A run is a directory, `runs/<run>/`: its `manifest.json`, and each item's `<key>.findings.json`, with its
 `<key>.events.jsonl` and `<key>.prompt.md` where the run kept them, and its `run.log`. A run is written item by item:
-its manifest before
-the first item, then each item's prompt and events as they come and its findings last, so an item with no findings
-file never ended, and running the run again runs it. Running an item again first sets its earlier attempt aside, where
-its role ran, as `attempts/<key>/<n>.*`, numbered from 1: what that attempt streamed and spent stays, and the run's
-budget counts it. Nothing reads `attempts/` but `bench run`, which also holds `runs/.<run>.lock` while it runs the
-run, so only one process runs it at a time.
+its manifest before the first item, then each item's prompt and events as they come and its findings last, so an item
+with no findings file never ended, and running the run again runs it. Running an item again first sets its earlier
+attempt aside, where its role ran, as `attempts/<key>/<n>.*`, numbered from 1: what that attempt streamed and spent
+stays, and the run's budget counts it. Nothing reads `attempts/` but `bench run`, which also holds `runs/.<run>.lock`
+while it runs the run, so only one process runs it at a time.
 
-A round is a directory, `rounds/<round>/`, and `matches/<run>/` in it holds one run's grades: `grades.json`, where
-they came from, and each graded item's `<key>.match.json`. A run's grades live in their round, so grading a run again
-in a new round leaves the run as it was. Grades name the replies they grade only by item key, so a run's findings
-never change under them: a run is written only under an id no round grades or blinds, and a regrade joins a run only
-when it grades the run's findings, byte for byte.
+A round is a directory, `rounds/<round>/`, and `matches/<run>/` in it holds one run's grades: `grades.json`, how
+they were applied, and each graded item's `<key>.match.json`. A run's grades live in their round, so grading a run
+again in a new round leaves the run as it was. Grades name the replies they grade only by item key, so a run's
+findings never change under them: a run is written only under an id no round grades or blinds.
 
 A round `bench match prep` made also holds its `manifest.json`, each item's blinded `bundles/<key>.bundle.json`, and
 under `verdicts/<matcher>/` each matcher's `<key>.verdict.json`, with the record `matcher.json` and the sessions
 `<key>.attempts.jsonl` of a matcher `bench match grade` ran; a matcher `bench match import` made holds only verdicts,
-written whole. Its `adjudication.json` holds the settled disputes, and its `matches/` what `bench match apply`
-writes there. Which run each side is lives apart, under the keys root, as
-`<round>.json`: no matcher is pointed there. `bench match grade` holds `rounds/<round>/.grade.lock` while it grades.
+written whole. Its `adjudication.json` holds the settled disputes, and its `matches/` what `bench match apply` writes
+there. Which run each side is lives apart, under the keys root, as `<round>.json`: no matcher is pointed there.
+`bench match grade` holds `rounds/<round>/.grade.lock` while it grades.
 
 A round's `calibrations/<calibration>/` holds what `bench match draw` drew from its verdicts for a person to call:
 `calibration.json`, the grades drawn; `sheet.md`, what the person reads to call them, which nothing reads back; and
@@ -37,8 +35,8 @@ A round's `calibrations/<calibration>/` holds what `bench match draw` drew from 
 other command reads `calibrations/`.
 
 A set and a run's grades in a round are each written whole or not at all: each is built in a staging directory
-beside its place, named with a leading dot, and renamed in. A name with a leading
-dot is never an id. A file `bench run` writes is written whole the same way, beside its place.
+beside its place, named with a leading dot, and renamed in. A name with a leading dot is never an id. A file
+`bench run` writes is written whole the same way, beside its place.
 """
 
 import fcntl

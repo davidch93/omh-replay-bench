@@ -289,9 +289,9 @@ def _existing_run(root: Path, run_id: str) -> store.RunReading | None:
     """Run `run_id` as it stands, where it has a manifest; None for a new run.
 
     Raises:
-        Ended: a round grades or blinds the run, so it is never written again (exit 3). Or a
-            findings file of it does not parse (exit 1): what that attempt spent and how it ended are unknown, so the
-            run cannot count its budget or say what it owes.
+        Ended: a round grades or blinds the run, so it is never written again (exit 3). Or a findings file of it
+            does not parse (exit 1): what that attempt spent and how it ended are unknown, so the run cannot count its
+            budget or say what it owes.
         store.StoreError, FormatError: as `store.read_run` raises them, but for a run that is not there; FormatError
             too for a round whose manifest is unreadable.
     """
