@@ -4,11 +4,13 @@ installs an omh commit's dependencies with it.
 It answers `install` and nothing else. Each call is recorded in `calls.jsonl` beside the real file: its arguments,
 its directory, and the environment variables it was given. Where `fake-bun.json` beside it plants an `exit`, the
 install fails with that code; otherwise it writes `node_modules/.fake-bun` into its directory, as an install leaves
-`node_modules` behind.
+`node_modules` behind. Where it plants `raced`, a path, the install then also copies its directory there, as another
+host's `bench host up` on the same commit places its tree while this one installs.
 """
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -22,13 +24,16 @@ def main(argv: list[str]) -> int:
     if argv[:1] != ["install"]:
         print(f"fake bun: unexpected arguments {argv}", file=sys.stderr)
         return 2
-    settings = HERE / "fake-bun.json"
-    if settings.exists() and (code := json.loads(settings.read_text(encoding="utf-8")).get("exit")):
+    planted = HERE / "fake-bun.json"
+    settings = json.loads(planted.read_text(encoding="utf-8")) if planted.exists() else {}
+    if code := settings.get("exit"):
         print("error: lockfile had changes, but lockfile is frozen", file=sys.stderr)
         return code
     installed = Path.cwd() / "node_modules" / ".fake-bun"
     installed.parent.mkdir(exist_ok=True)
     installed.write_text("", encoding="utf-8")
+    if raced := settings.get("raced"):
+        shutil.copytree(Path.cwd(), raced)
     return 0
 
 

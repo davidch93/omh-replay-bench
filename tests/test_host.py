@@ -304,6 +304,15 @@ def test_an_arm_on_no_omh_loads_no_plugin_and_its_check_passes(
     assert "host none-model-large: plugin-loaded: serves local /elsewhere/stray: the arm runs OpenCode alone" in out
 
 
+def test_up_loads_the_tree_another_host_placed_while_it_staged_the_same_commit(hosts: Machine) -> None:
+    trees = hosts.hosts / ".omh"
+    write_json(hosts.bun / "fake-bun.json", {"raced": str(trees / hosts.omh.commits[0])})
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    assert [path.name for path in trees.iterdir()] == [hosts.omh.commits[0]]
+    assert bench("host", "check", "example") == cli.Exit.OK
+
+
 def test_up_refuses_a_commit_the_omh_clone_does_not_hold_before_building_anything(
     hosts: Machine, caplog: pytest.LogCaptureFixture
 ) -> None:
