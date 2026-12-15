@@ -294,14 +294,14 @@ def plugin_dir(home: Home, arm: Arm, omh_root: Path) -> Path | None:
 
 
 def served(home: Home, record: HostRecord, env: Mapping[str, str]) -> Served:
-    """What the host serves: its CLI's version, its plugins once OMH has loaded, and its agents.
+    """What the host serves: its CLI's version and its Claude Code's, its plugins once OMH has loaded, and its agents.
 
     Raises:
-        HostError: the host is not up, or did not answer.
+        HostError: the host is not up, did not answer, or no longer has the Claude Code it came up with.
     """
     if record.server is None or not _is_this_hosts_server(home, record.server.pid):
         raise HostError(f"host {home.name} is not up: bench host down {home.name} --purge, then bench host up")
-    opencode = _cli_version(home, env)
+    opencode, claude_code = _cli_version(home, env), _claude_version(home, record, env)
     home.check_directory.mkdir(parents=True, exist_ok=True)
     password = home.password.read_text(encoding="utf-8").strip()
     deadline = time.monotonic() + LOAD_TIMEOUT_S
@@ -313,7 +313,7 @@ def served(home: Home, record: HostRecord, env: Mapping[str, str]) -> Served:
         except FormatError as error:
             raise HostError(f"host {home.name} answered in a shape this tool does not read: {error}") from error
         if rules.loaded(reading) or time.monotonic() >= deadline:
-            return reading
+            return dataclasses.replace(reading, claude=claude_code)
         time.sleep(POLL_S)
 
 
@@ -668,6 +668,19 @@ def _cli_version(home: Home, env: Mapping[str, str]) -> str:
     if version is None:
         raise HostError(f"{home.binary} --version exited {done.returncode}: {_tail(done.stdout + done.stderr)}")
     return version
+
+
+def _claude_version(home: Home, record: HostRecord, env: Mapping[str, str]) -> str | None:
+    """The version of the Claude Code the host runs its models with, None on any other provider."""
+    if record.credential is None or record.credential.integration != rules.CLAUDE_AGENT:
+        return None
+    try:
+        return claude.version(home.env(env))
+    except (claude.ClaudeError, proc.ProcError) as error:
+        raise HostError(
+            f"host {home.name} cannot run the Claude Code it came up with, which an update may have removed: bench "
+            f"host down {home.name} --purge, then bench host up: {error}"
+        ) from error
 
 
 def _get(url: str, password: str, route: str, directory: Path) -> object:

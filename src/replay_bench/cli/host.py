@@ -226,7 +226,8 @@ def _host_list(_args: argparse.Namespace) -> int:
 def _served_lines(name: str, record: HostRecord, arm: Arm, served: Served) -> list[str]:
     url = record.server.url if record.server else "?"
     staged = f"OMH commit {record.omh.commit}" if isinstance(record.omh, OmhCommit) else _omh_text(record.omh)
-    lines = [f"host {name} at {url}, checked against arm {arm.name}", f"  OpenCode {served.opencode}", f"  {staged}"]
+    versions = f"OpenCode {served.opencode}" + (f", Claude Code {served.claude}" if served.claude else "")
+    lines = [f"host {name} at {url}, checked against arm {arm.name}", f"  {versions}", f"  {staged}"]
     for plugin in served.plugins:
         if plugin.source != "builtin":
             named = plugin.version if plugin.source == "package" else plugin.path

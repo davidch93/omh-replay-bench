@@ -19,7 +19,19 @@ from replay_bench import cli, config
 from replay_bench.adapters import proc
 from replay_bench.roles import reviewer
 
-from support import PIN, PLANTED_KEY, PLANTED_TOKEN, Kit, Machine, bench, fakes, git, holding_the_token, seed_set
+from support import (
+    PIN,
+    PLANTED_KEY,
+    PLANTED_TOKEN,
+    Kit,
+    Machine,
+    bench,
+    fakes,
+    git,
+    holding_the_token,
+    seed_set,
+    write_json,
+)
 
 KEYS = ("widgets-1", "widgets-2")
 GONE_WITHIN_S = 10.0
@@ -286,6 +298,29 @@ def test_resuming_on_a_host_whose_served_prompt_changed_is_refused_and_starts_no
     assert run(up) == cli.Exit.REFUSED
     assert ran(up) == ["widgets-1", "widgets-2"]
     assert "facts-differ: system prompt: ran" in capsys.readouterr().out
+
+
+def test_resuming_under_another_claude_code_is_refused_and_starts_nothing(
+    up_on_claude: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    machine = up_on_claude
+    plant(machine, widgets_1={"sleep": 30})
+    assert run(machine, arm_path=arm(machine, timeout_s=1)) == cli.Exit.FOUND
+    write_json(machine.bun / "fake-claude.json", {"version": "2.1.999"})
+
+    assert run(machine) == cli.Exit.REFUSED
+    assert ran(machine) == ["widgets-1", "widgets-2"]
+    assert "facts-differ: Claude Code: ran 2.1.326, now 2.1.999" in capsys.readouterr().out
+
+
+def test_a_run_whose_hosts_claude_code_is_gone_starts_nothing_and_says_to_build_the_host_again(
+    up_on_claude: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    (up_on_claude.bun / "claude").unlink()
+
+    assert run(up_on_claude) == cli.Exit.FOUND
+    assert ran(up_on_claude) == []
+    assert "cannot run the Claude Code it came up with" in caplog.text
 
 
 def test_resuming_once_this_tool_briefs_a_kept_item_otherwise_is_refused_and_starts_nothing(

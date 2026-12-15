@@ -276,6 +276,8 @@ class RunFacts:
     host: str
     opencode: str
     """The version the host's CLI reports."""
+    claude: str | None = None
+    """The version of the Claude Code that ran its models, None for a run on any other provider."""
     omh: OmhCommit | HostBundle | None
     config_sha256: str
     """The sha256 of the host's generated `opencode.jsonc`: OMH's options and the overlay show in nothing else."""
@@ -714,3 +716,5 @@ class Served:
     """The version the host's CLI reports."""
     plugins: tuple[ServedPlugin, ...]
     agents: tuple[ServedAgent, ...]
+    claude: str | None = None
+    """The version its Claude Code reports, on a host that runs its models with it."""

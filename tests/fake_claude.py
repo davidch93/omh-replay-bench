@@ -12,6 +12,8 @@ listing every finding no grade cites as an extra; on a side with no findings, or
   nor listed as an extra, `hang` sleeps until it is stopped;
 - `cost`: what each session reports it cost, $0.25 by default.
 
+Its `version` key plants the version `--version` answers, as an update in place would change it.
+
 Each call appends its arguments, working directory, environment names and stdin to `fake-claude.jsonl` beside it.
 """
 
@@ -29,7 +31,8 @@ VERSION = "2.1.326"
 def main() -> int:
     argv = sys.argv[1:]
     if argv == ["--version"]:
-        print(f"{VERSION} (Claude Code)")
+        planted = json.loads((HERE / "fake-claude.json").read_text(encoding="utf-8"))
+        print(f"{planted.get('version', VERSION)} (Claude Code)")
         return 0
     stdin = sys.stdin.read()
     with (HERE / "fake-claude.jsonl").open("a", encoding="utf-8") as log:

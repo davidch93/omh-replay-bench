@@ -110,6 +110,10 @@ The host keeps a copy that only you can read, `claude-token`, until `bench host 
 is given the token, as `CLAUDE_CODE_OAUTH_TOKEN`. The role's shells inherit it from the server, so `bench run` redacts
 it from events as it does an API key, and `bench host down` searches the home for it as for one.
 
+The `claude` a host came up with is the one it keeps, by its resolved path, and each run records its version: a resume,
+and a compare that pools runs, refuse another. Claude Code updates itself, and removes old versions as it does. So keep
+a host up until its runs are done, and turn updates off if they take days.
+
 `bench host up` proves that the host lists the model, not that the token works: it sends no model a request. Under an
 expired or mistyped token, every item ends `infra` with the `401` it got.
 

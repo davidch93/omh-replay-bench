@@ -108,7 +108,9 @@ def test_a_host_on_claude_signs_in_with_the_setup_token_and_goes_down_leaving_no
     name = "example" if omh else "none-model-large"
     home = hosts.home(name)
     assert bench("host", "up", arm) == cli.Exit.OK
+    capsys.readouterr()
     assert bench("host", "check", name) == cli.Exit.OK
+    assert f"  OpenCode {OPENCODE}, Claude Code 2.1.326\n" in capsys.readouterr().out
 
     seen = json.loads((home / "state" / "fake-env.json").read_text(encoding="utf-8"))
     assert seen["CLAUDE_CODE_OAUTH_TOKEN"] == hashlib.sha256(PLANTED_TOKEN.encode()).hexdigest()

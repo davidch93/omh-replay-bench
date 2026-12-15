@@ -1082,6 +1082,7 @@ def _facts_json(facts: RunFacts) -> dict[str, object]:
         "brief": facts.brief,
         "host": facts.host,
         "opencode": facts.opencode,
+        "claude": facts.claude,
         "omh": host_rules.omh_json(facts.omh),
         "config_sha256": facts.config_sha256,
         "agent": facts.agent,

@@ -8,7 +8,7 @@ from pathlib import PurePath
 import pytest
 
 from replay_bench.domain import fieldpaths, parse, run
-from replay_bench.domain.model import Event, Finding, OmhCommit, Price, RunFacts, ToolCall, Usage
+from replay_bench.domain.model import Event, Finding, OmhCommit, Price, RunFacts, RunManifest, ToolCall, Usage
 
 from support import Load
 
@@ -107,6 +107,19 @@ def test_a_resume_names_each_fact_that_moved() -> None:
         "model: ran provider-a/model-b#high, now provider-a/model-c",
         f"system prompt: ran {'d' * 12}, now {'e' * 12}",
         "step bound: ran 50, now 40",
+    ]
+
+
+def test_runs_under_two_claude_code_versions_are_neither_resumed_nor_pooled_as_one() -> None:
+    ran = dataclasses.replace(FACTS, claude="2.1.326")
+    now = dataclasses.replace(FACTS, claude="2.1.347")
+    manifests = [(each, RunManifest(sets=(), facts=facts)) for each, facts in (("r1", ran), ("r2", now))]
+
+    assert [problem.detail for problem in run.resume_problems(ran, None, now, None, run="r1")] == [
+        "Claude Code: ran 2.1.326, now 2.1.347"
+    ]
+    assert [problem.detail for problem in run.pooled_problems(manifests)] == [
+        "Claude Code: 2.1.347, where run r1 ran 2.1.326"
     ]
 
 
