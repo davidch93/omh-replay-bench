@@ -57,6 +57,8 @@ class Plan:
     role: RoleModule
     """The arm's role: what briefs each item and reads its reply."""
     agent: str
+    model: str
+    """The model the host serves the agent with, which every item's reply must come from."""
     items: tuple[Planned, ...]
     """In order: the order items start in."""
     home: host.Home
@@ -213,6 +215,7 @@ def _attempt(state: _State, planned: Planned) -> Ran:
                 url=plan.url,
                 password=plan.password,
                 agent=plan.agent,
+                model=plan.model,
                 title=f"{plan.run}/{item.key}",
                 brief=brief,
                 cwd=made.path,
