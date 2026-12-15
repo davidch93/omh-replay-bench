@@ -41,7 +41,7 @@ REFUSED_TOOLS = (*OFF_PATH, HOST_BINARY)
 CLI is linked under."""
 MODEL_ID = re.compile(r"[^/\s#]+/[^\s#]+")
 """A `[prices]` key, matched whole: `provider/model`. A variant moves no price."""
-REFUSED_ENV = re.compile(r"HOME|PATH|TMPDIR|LANG|XDG_\w*|OPENCODE_\w*|CLAUDE_CODE_OAUTH_TOKEN")
+REFUSED_ENV = re.compile(r"HOME|PATH|TMPDIR|LANG|XDG_\w*|OPENCODE_\w*|CLAUDE_CODE_(OAUTH_TOKEN|TMPDIR)")
 """Variables the host sets for itself, which `[host.env]` cannot replace: they are what keeps it off the live homes, and
 the setup token, which belongs in `claude_token`'s file and never in the config."""
 

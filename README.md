@@ -66,8 +66,9 @@ only the example. A host never touches the live OpenCode service, its store or i
   `git archive` from the local clone your config's `[host] omh_repo` names, so the clone's work tree never reaches
   it, with its locked dependencies installed by `bun install --frozen-lockfile --ignore-scripts`. Every host on a
   commit loads the same tree, so a run resumed on another of them rests on the same facts;
-- it runs with its own `HOME` and XDG homes, and a `PATH` of its `bin/` (the config's `[host] tools`) and the system's
-  base utilities, with no `gh`, `glab` or `opencode` of yours on it (`bench run` adds the replay `gh`);
+- it runs with its own `HOME`, XDG homes and temp directory, and a `PATH` of its `bin/` (the config's `[host] tools`)
+  and the system's base utilities, with no `gh`, `glab` or `opencode` of yours on it (`bench run` adds the replay
+  `gh`);
 - its `opencode.jsonc` is built from your config's `[host] base` (a JSON file that pins the provider block), OMH's
   plugin entry with the arm's `[omh.options]` (none for an arm on no OMH), the arm's model pin, and the arm's
   `[host.overlay]`;
