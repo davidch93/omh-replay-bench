@@ -4,6 +4,7 @@ it differs, and goes down leaving no byte of that row's key in any of its store'
 
 import base64
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -22,7 +23,18 @@ from replay_bench import cli, config
 from replay_bench.adapters import credential, proc
 from replay_bench.adapters import host as host_adapter
 
-from support import OPENCODE, OTHER_KEYS, PLANTED_KEY, Machine, bench, snapshot, store_files, write_json
+from support import (
+    OPENCODE,
+    OTHER_KEYS,
+    PLANTED_KEY,
+    PLANTED_TOKEN,
+    Machine,
+    bench,
+    holding_the_token,
+    snapshot,
+    store_files,
+    write_json,
+)
 
 GONE_WITHIN_S = 10.0
 
@@ -87,6 +99,104 @@ def test_up_check_down_runs_clean_and_leaves_no_byte_of_the_key(hosts: Machine) 
     assert not (hosts.home() / "password").exists()
 
 
+@pytest.mark.parametrize("omh", [True, False], ids=["omh-commit", "no-omh"])
+def test_a_host_on_claude_signs_in_with_the_setup_token_and_goes_down_leaving_no_byte_of_it(
+    hosts: Machine, omh: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hosts.on_claude()
+    arm = hosts.arm if omh else none_arm(hosts)
+    name = "example" if omh else "none-model-large"
+    home = hosts.home(name)
+    assert bench("host", "up", arm) == cli.Exit.OK
+    assert bench("host", "check", name) == cli.Exit.OK
+
+    seen = json.loads((home / "state" / "fake-env.json").read_text(encoding="utf-8"))
+    assert seen["CLAUDE_CODE_OAUTH_TOKEN"] == hashlib.sha256(PLANTED_TOKEN.encode()).hexdigest()
+    assert (home / "bin" / "claude").readlink() == (hosts.bun / "claude").resolve()
+    assert holding_the_token(home) == ["claude-token"]  # so neither its record, its config nor its log holds it
+    assert (home / "claude-token").stat().st_mode & 0o777 == 0o600
+    with contextlib.closing(sqlite3.connect(host_store(hosts, name))) as connection:
+        assert connection.execute("SELECT id FROM credential").fetchall() == [("cred_claude",)]
+    capsys.readouterr()
+
+    assert bench("host", "down", name) == cli.Exit.OK
+    assert "1 credential row deleted" in capsys.readouterr().out
+    assert holding_the_token(home) == []
+
+
+def test_a_failed_up_on_claude_leaves_no_token(hosts: Machine) -> None:
+    hosts.on_claude()
+    hosts.fake(fail_boot=2)  # the second boot, after the token went in
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert holding_the_token(hosts.home()) == []
+
+
+@pytest.mark.parametrize(
+    ("broken", "reason"),
+    [
+        ("missing", "cannot read the setup token"),
+        ("shared", "other users can read the setup token: chmod 600 it"),
+        ("wrapped", "holds 2 words, not one setup token"),
+        ("no-claude", "claude is not on your PATH"),
+        ("no-row", "0 active external rows for claude-agent"),
+    ],
+)
+def test_up_refuses_a_claude_sign_in_it_cannot_make_before_building_anything(
+    hosts: Machine, broken: str, reason: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    hosts.on_claude()
+    match broken:
+        case "missing":
+            hosts.token.unlink()
+        case "shared":
+            hosts.token.chmod(0o640)
+        case "wrapped":
+            hosts.token.write_text(f"{PLANTED_TOKEN[:20]}\n{PLANTED_TOKEN[20:]}\n", encoding="utf-8")
+        case "no-claude":
+            (hosts.bun / "claude").unlink()
+            monkeypatch.setenv("PATH", f"{hosts.bun}:/usr/bin:/bin")
+        case "no-row":
+            with contextlib.closing(sqlite3.connect(hosts.live_store)) as connection:
+                connection.execute("DELETE FROM credential WHERE id = 'cred_claude'")
+                connection.commit()
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert reason in caplog.text
+    assert PLANTED_TOKEN[20:] not in caplog.text
+    assert not hosts.home().exists()
+
+
+def test_up_on_claude_with_no_setup_token_configured_says_how_to_make_one(
+    hosts: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    hosts.on_claude()
+    hosts.config()
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.USAGE
+    assert "save what `claude setup-token` prints" in caplog.text
+    assert not hosts.home().exists()
+
+
+def test_down_names_each_file_a_role_left_the_token_in_and_purge_removes_them(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hosts.on_claude()
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+    # The server's shells inherit the token, so a role that prints its environment leaves it in both of these.
+    for left in ("data/opencode/shell/1/sh_1.out", ".claude/projects/widgets/session.jsonl"):
+        (hosts.home() / left).parent.mkdir(parents=True)
+        (hosts.home() / left).write_text(f"CLAUDE_CODE_OAUTH_TOKEN={PLANTED_TOKEN}\n", encoding="utf-8")
+    both = ".claude/projects/widgets/session.jsonl, data/opencode/shell/1/sh_1.out"
+
+    for _ in range(2):  # the second still knows what to search for
+        capsys.readouterr()
+        assert bench("host", "down", "example") == cli.Exit.FOUND
+        assert f"the credential key is still in {both}" in capsys.readouterr().out
+    assert bench("host", "down", "example", "--purge") == cli.Exit.FOUND
+    assert not hosts.home().exists()
+
+
 def test_up_leaves_one_server_running_and_down_none(hosts: Machine) -> None:
     assert bench("host", "up", hosts.arm) == cli.Exit.OK
     assert len(servers(hosts.home())) == 1  # the boot that made the store was stopped before the row went in
@@ -117,7 +227,7 @@ def test_down_whose_vacuum_is_skipped_fails_naming_the_file_that_holds_the_key(
 
     assert bench("host", "down", "example") == cli.Exit.FOUND
     assert holding_the_key(host_store(hosts)) == ["opencode.db"]
-    assert "the credential key is still in opencode.db" in capsys.readouterr().out
+    assert "the credential key is still in data/opencode/opencode.db" in capsys.readouterr().out
 
 
 def test_a_later_down_still_searches_for_the_key_once_the_rows_are_gone(
@@ -554,7 +664,7 @@ def test_down_purge_removes_a_home_whose_store_holds_the_key_outside_its_rows(
 
     assert bench("host", "down", "example", "--purge") == cli.Exit.FOUND
     assert not hosts.home().exists()
-    assert "the credential key was still in opencode.db: removed with the home" in capsys.readouterr().out
+    assert "the credential key was still in data/opencode/opencode.db: removed with the home" in capsys.readouterr().out
 
 
 def test_down_refuses_a_name_that_reaches_outside_the_hosts_root(hosts: Machine) -> None:

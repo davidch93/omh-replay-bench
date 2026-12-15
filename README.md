@@ -72,7 +72,8 @@ only the example. A host never touches the live OpenCode service, its store or i
   plugin entry with the arm's `[omh.options]` (none for an arm on no OMH), the arm's model pin, and the arm's
   `[host.overlay]`;
 - its store holds exactly one credential row, copied from the live store, which is only ever read: the active API-key
-  row of the provider the arm's model pin names (or `[host] credential` for an arm with no pin).
+  row of the provider the arm's model pin names (or `[host] credential` for an arm with no pin), or the `claude-agent`
+  row, which holds no secret, for an arm on your [Claude subscription](#on-your-claude-subscription).
 
 ```sh
 uv run bench host up <data>/arms/v0.toml   # --name to run two hosts of one arm
@@ -91,9 +92,26 @@ with. Only that config shows an edit to `[omh.options]`, `[host.overlay]` or the
 name or `[limits]` checks clean on the same host.
 
 `bench host down` stops the server only if its recorded process is still this host's, deletes the credential row,
-vacuums the store and checks that the key's bytes are in none of its three files. If they are, it exits 1 and keeps
-the home, unless `--purge` was given: then the key goes with the home, and the exit is still 1. A failed `bench host up`
-is cleaned up the same way, and keeps the home for its `serve.log`.
+vacuums the store and checks that no file of the home holds the key's bytes, such as the output of a role's shell. If
+one does, it exits 1 and keeps the home, unless `--purge` was given: then the key goes with the home, and the exit is
+still 1. A failed `bench host up` is cleaned up the same way, and keeps the home for its `serve.log`.
+
+### On your Claude subscription
+
+An arm that pins `claude-agent/<model>`, such as `claude-agent/sonnet`, runs on your Claude subscription, through the
+`claude` on your `PATH`. OpenCode must be signed in to Claude on this machine, which gives its store the `claude-agent`
+row. The host signs in with a setup token, since its own `HOME` holds no login:
+
+1. Run `claude setup-token`, and save the token it prints, on one line, in a file outside this repo.
+2. `chmod 600` the file. A host refuses one that other users can read.
+3. Name the file in your config, as `[host] claude_token`.
+
+The host keeps a copy that only you can read, `claude-token`, until `bench host down` removes it. Only the host's server
+is given the token, as `CLAUDE_CODE_OAUTH_TOKEN`. The role's shells inherit it from the server, so `bench run` redacts
+it from events as it does an API key, and `bench host down` searches the home for it as for one.
+
+`bench host up` proves that the host lists the model, not that the token works: it sends no model a request. Under an
+expired or mistyped token, every item ends `infra` with the `401` it got.
 
 ## Answer keys
 
@@ -159,7 +177,8 @@ uv run bench run <data>/arms/v0.toml gpt-2                             # the res
   books a step above $0: its allowance is spent, and every further step is billed. SIGINT stops a run the same way.
   Either way the running items' sessions are interrupted on the host.
 - **The leak audit** names, in each item's `leak_paths`, a tool call that named a field root, the data root or the
-  corpora directory. An event that held the host's API key is kept with the key redacted, and named there too.
+  corpora directory. An event that held the host's API key or setup token is kept with it redacted, and
+  named there too.
 - **Repeats** are runs: three attempts of an arm are `bench run <arm> gpt-2-1`, `gpt-2-2` and `gpt-2-3`, and
   `bench compare` pools them as one side, `gpt-2-1,gpt-2-2,gpt-2-3`.
 

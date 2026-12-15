@@ -19,14 +19,19 @@ also answers `run`, as `bench run` calls it, with the events `--format json` str
 - `credential_table`: false makes a store with no `credential` table, as a CLI that keeps its credentials elsewhere;
 - `runs`: by item key, how its `run` goes (see `run`).
 
-Each boot records its environment in `$XDG_STATE_HOME/fake-env.json`, each `run` its call in `fake-runs.jsonl`, and
-each interrupt its session in `fake-interrupts`.
+A `claude-agent` model is listed only where the host's `PATH` holds a `claude`, as the real provider asks it for them.
+
+Each boot records its environment in `$XDG_STATE_HOME/fake-env.json`, with the setup token only as its sha256, so no
+file of the fake's own holds it; each `run` its call in `fake-runs.jsonl`, and each interrupt its session in
+`fake-interrupts`.
 """
 
 import base64
 import contextlib
+import hashlib
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -42,6 +47,7 @@ CREDENTIAL_TABLE = """CREATE TABLE IF NOT EXISTS `credential` (
   `connector_id` text, `method_id` text, `active` integer, `time_created` integer NOT NULL,
   `time_updated` integer NOT NULL
 )"""
+TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 SYSTEM = "You are the {agent}: a fake prompt."
 
 
@@ -63,7 +69,8 @@ def serve(settings: dict[str, Any]) -> int:
     boots = state / "fake-boots"
     boot = int(boots.read_text()) + 1 if boots.exists() else 1
     boots.write_text(str(boot))
-    (state / "fake-env.json").write_text(json.dumps(dict(os.environ)), encoding="utf-8")
+    token = {TOKEN: hashlib.sha256(os.environ[TOKEN].encode()).hexdigest()} if TOKEN in os.environ else {}
+    (state / "fake-env.json").write_text(json.dumps(dict(os.environ) | token), encoding="utf-8")
     if boot == settings.get("fail_boot"):
         print("fake opencode: planted boot failure", flush=True)
         return 1
@@ -103,6 +110,7 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
     title, state = flags["--title"], Path(os.environ["XDG_STATE_HOME"])
     key = title.rsplit("/", 1)[1]
     call = {"argv": argv, "cwd": str(Path.cwd()), "password": bool(os.environ.get("OPENCODE_PASSWORD"))}
+    call |= {"token": TOKEN in os.environ}
     with (state / "fake-runs.jsonl").open("a", encoding="utf-8") as runs:
         runs.write(json.dumps(call) + "\n")
     plan = DEFAULT_RUN | settings.get("runs", {}).get(key, {})
@@ -211,7 +219,8 @@ def _models(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, 
     """The base's default model and, unless `unlisted`, each the config pins an agent on."""
     pinned = [] if settings.get("unlisted") else [agent.get("model") for agent in config.get("agents", {}).values()]
     named = [model.partition("#")[0].split("/", 1) for model in (config.get("model"), *pinned) if model]
-    return [{"providerID": provider, "id": model, "enabled": True} for provider, model in named]
+    served = [(provider, model) for provider, model in named if provider != "claude-agent" or shutil.which("claude")]
+    return [{"providerID": provider, "id": model, "enabled": True} for provider, model in served]
 
 
 def _agents(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, Any]]:

@@ -95,7 +95,8 @@ def test_the_host_table_reads_into_its_typed_values(tmp_path: Path, monkeypatch:
     path = tmp_path / "config.toml"
     path.write_text(
         '[roots]\nhosts = "~/hosts"\n[host]\nbase = "~/base.json"\ncredential = "gateway"\n'
-        'omh_repo = "~/src/omh"\ntools = ["git"]\n[host.env]\nUV_CACHE_DIR = "~/uv"\nPLAIN = "x"\n',
+        'omh_repo = "~/src/omh"\nclaude_token = "~/token"\ntools = ["git"]\n'
+        '[host.env]\nUV_CACHE_DIR = "~/uv"\nPLAIN = "x"\n',
         encoding="utf-8",
     )
 
@@ -108,6 +109,7 @@ def test_the_host_table_reads_into_its_typed_values(tmp_path: Path, monkeypatch:
         "gateway",
         tmp_path / "src" / "omh",
     )
+    assert loaded.host.claude_token == tmp_path / "token"
     assert (loaded.host.tools, loaded.host.env) == (("git",), {"UV_CACHE_DIR": str(tmp_path / "uv"), "PLAIN": "x"})
 
 
@@ -142,6 +144,8 @@ def test_a_configured_data_root_is_read_with_home_expanded(tmp_path: Path, monke
         ("[host]\nbase = 'base.json'\n", "host.base must be an absolute path or start with ~"),
         ("[host.env]\nHOME = '/x'\n", "[host.env] cannot set HOME"),
         ("[host.env]\nXDG_DATA_HOME = '/x'\n", "[host.env] cannot set XDG_DATA_HOME"),
+        ("[host.env]\nCLAUDE_CODE_OAUTH_TOKEN = 'x'\n", "[host.env] cannot set CLAUDE_CODE_OAUTH_TOKEN"),
+        ("[host]\nclaude_token = 'a-token'\n", "host.claude_token must be an absolute path or start with ~"),
         ("[host]\ncredential = ''\n", "host.credential must be a non-empty string"),
         ("[fields]\nroots = ['field']\n", "fields.roots[0] must be an absolute path or start with ~"),
         ("[fields]\nroots = '/srv/field'\n", "fields.roots must be a list of paths"),
@@ -172,6 +176,8 @@ def test_a_configured_data_root_is_read_with_home_expanded(tmp_path: Path, monke
         "relative-base",
         "host-home",
         "host-xdg",
+        "host-token",
+        "token-for-its-path",
         "empty-credential",
         "relative-field-root",
         "field-roots-shape",

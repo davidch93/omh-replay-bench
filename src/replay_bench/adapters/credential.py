@@ -1,49 +1,57 @@
-"""The one credential row a scratch host takes from the live OpenCode store, and its removal from the host's store.
+"""The one credential row a scratch host takes from the live OpenCode store, its removal from the host's store, and the
+setup token a host on a Claude subscription signs in with.
 
 An OpenCode host reads its provider keys from its store's `credential` table, not from `auth.json`. A host takes
-exactly one row: its provider's one active API-key row. Never an OAuth row, which the host would rotate on refresh,
-writing a new token the live store never sees.
+exactly one row: its provider's one active API-key row, or, for a provider that another program signs in to, its one
+active `external` row, which says only that and holds no secret. Never an OAuth row, which the host would rotate on
+refresh, writing a new token the live store never sees.
 
 The live store is only ever read. With no `-wal` beside it the live service is stopped and its store is whole, so it
 is opened `immutable`, which creates nothing: a read-only open of a WAL store with no `-wal` leaves an empty `-wal` and
 `-shm` behind it. With a `-wal` there, it is read beside the running service as any reader does.
 
 A deleted row stays in the database file's bytes until `VACUUM` rewrites the file, so removal is a delete, a vacuum
-and a checkpoint, and then a byte search of the store's three files for every removed key.
+and a checkpoint, and then a byte search of every file of the host's home for what it signed in with: a role that
+printed a key left it in its session, in the host's copy of that shell's output and in Claude Code's transcript.
 """
 
 import contextlib
 import json
 import sqlite3
+import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+
+type Kind = Literal["key", "external"]
+"""The kinds of row a host takes: one that holds an API key, or one that says another program holds the sign-in."""
 
 TABLE = "credential"
-STORE_FILES = ("", "-wal", "-shm")
-"""The suffixes of a SQLite store's files: the database, its write-ahead log and the log's index."""
 
 
 class CredentialError(Exception):
-    """A credential row that cannot be taken: no store, no such row, more than one, or a host store that cannot hold
-    it."""
+    """A credential that cannot be taken: no store, no such row, more than one, a host store that cannot hold it, or a
+    setup token's file that is not fit to read one from."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Row:
-    """One credential row, column by column, and the API key its value holds."""
+    """One credential row, column by column, and what its value says: its kind, None for one no host takes, and the API
+    key it holds, empty for any kind but `key`."""
 
     columns: tuple[str, ...]
     values: tuple[object, ...]
     id: str
+    kind: Kind | None
     key: str
 
     def __repr__(self) -> str:
         return f"Row(id={self.id!r})"  # never the key, should a row reach a log or a traceback
 
 
-def find(live_store: Path, integration: str) -> Row:
-    """The one active API-key row of provider `integration` in the live store, read without writing to it.
+def find(live_store: Path, integration: str, kind: Kind) -> Row:
+    """The one active `kind` row of provider `integration` in the live store, read without writing to it.
 
     Raises:
         CredentialError: the store is missing or unreadable, or holds no such row, or more than one.
@@ -51,15 +59,36 @@ def find(live_store: Path, integration: str) -> Row:
     if not live_store.is_file():
         raise CredentialError(f"no live OpenCode store at {live_store}")
     columns, values = _read(live_store, f"SELECT * FROM {TABLE} WHERE integration_id = ? AND active = 1", integration)
-    rows = [Row(columns, row, *_id_and_key(columns, row)) for row in values]
-    keys = [row for row in rows if row.key]
-    if len(keys) != 1:
-        others = len(rows) - len(keys)
-        detail = f" (beside {others} active row{'s' * (others != 1)} that hold no API key)" if others else ""
+    rows = [_row(columns, row) for row in values]
+    found = [row for row in rows if row.kind == kind]
+    if len(found) != 1:
+        others = len(rows) - len(found)
+        detail = f" (beside {others} active row{'s' * (others != 1)} of another kind)" if others else ""
+        shown = "API-key" if kind == "key" else kind
         raise CredentialError(
-            f"{live_store}: {len(keys)} active API-key rows for {integration}{detail}; a host takes exactly one"
+            f"{live_store}: {len(found)} active {shown} rows for {integration}{detail}; a host takes exactly one"
         )
-    return keys[0]
+    return found[0]
+
+
+def read_token(path: Path) -> str:
+    """The setup token the file at `path` holds, which its owner alone may read.
+
+    Raises:
+        CredentialError: the file cannot be read, another user could read it, or it does not hold one token.
+    """
+    try:
+        mode, text = path.stat().st_mode, path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise CredentialError(f"{path}: cannot read the setup token: {error}") from error
+    if stat.S_IMODE(mode) & 0o077:
+        raise CredentialError(f"{path}: other users can read the setup token: chmod 600 it")
+    words = text.split()
+    if len(words) != 1:
+        raise CredentialError(
+            f"{path}: holds {len(words)} words, not one setup token: a terminal may have wrapped it as you copied it"
+        )
+    return words[0]
 
 
 def key_of(store: Path, row_id: str) -> str:
@@ -73,7 +102,7 @@ def key_of(store: Path, row_id: str) -> str:
     if not store.is_file():
         raise CredentialError(f"no OpenCode store at {store}")
     columns, values = _read(store, f"SELECT * FROM {TABLE} WHERE id = ?", row_id)
-    return next((key for row in values if (key := _id_and_key(columns, row)[1])), "")
+    return next((key for row in values if (key := _row(columns, row).key)), "")
 
 
 def copy(row: Row, host_store: Path) -> None:
@@ -99,10 +128,10 @@ def copy(row: Row, host_store: Path) -> None:
         raise CredentialError(f"{host_store}: cannot write the credential row: {error}") from error
 
 
-def delete(host_store: Path) -> tuple[str, ...]:
-    """Delete every credential row of the host's store, and return the keys they held, for `leftovers` to search
-    for. A store that is missing, or that has no credential table, holds none: `copy` refuses such a store, so a host
-    whose CLI keeps its credentials elsewhere can still go down.
+def delete(host_store: Path) -> tuple[Row, ...]:
+    """Delete every credential row of the host's store, and return them, for `leftovers` to search for their keys. A
+    store that is missing, or that has no credential table, holds none: `copy` refuses such a store, so a host whose
+    CLI keeps its credentials elsewhere can still go down.
 
     Raises:
         CredentialError: the store cannot be read or written.
@@ -115,12 +144,12 @@ def delete(host_store: Path) -> tuple[str, ...]:
                 return ()
             cursor = connection.execute(f"SELECT * FROM {TABLE}")
             columns = tuple(column[0] for column in cursor.description)
-            keys = tuple(key for row in cursor.fetchall() if (key := _id_and_key(columns, row)[1]))
+            rows = tuple(_row(columns, row) for row in cursor.fetchall())
             connection.execute(f"DELETE FROM {TABLE}")
             connection.commit()
     except sqlite3.Error as error:
         raise CredentialError(f"{host_store}: cannot delete its credential rows: {error}") from error
-    return keys
+    return rows
 
 
 def vacuum(host_store: Path) -> None:
@@ -139,15 +168,21 @@ def vacuum(host_store: Path) -> None:
         raise CredentialError(f"{host_store}: cannot vacuum it: {error}") from error
 
 
-def leftovers(host_store: Path, keys: Sequence[str]) -> list[str]:
-    """The names of the store's files that still hold any of `keys`, byte for byte."""
+def leftovers(root: Path, keys: Sequence[str]) -> list[str]:
+    """The files below `root` that still hold any of `keys`, byte for byte, each by its path there. A link is not
+    followed, since what it names is not the host's, and a file that cannot be read is counted: nothing shows it clean.
+    """
     needles = [key.encode() for key in keys if key]
-    found: list[str] = []
-    for suffix in STORE_FILES:
-        path = Path(f"{host_store}{suffix}")
-        if needles and path.is_file() and any(needle in path.read_bytes() for needle in needles):
-            found.append(path.name)
-    return found
+
+    def holds(path: Path) -> bool:
+        try:
+            content = path.read_bytes()
+        except OSError:
+            return True
+        return any(needle in content for needle in needles)
+
+    files = (path for path in sorted(root.rglob("*")) if path.is_file() and not path.is_symlink()) if needles else ()
+    return [path.relative_to(root).as_posix() for path in files if holds(path)]
 
 
 def count(host_store: Path) -> int | None:
@@ -186,12 +221,14 @@ def _connect(database: str, *, uri: bool = False) -> contextlib.closing[sqlite3.
     return contextlib.closing(sqlite3.connect(database, uri=uri))
 
 
-def _id_and_key(columns: tuple[str, ...], row: Sequence[object]) -> tuple[str, str]:
-    """A row's id, and the API key its value holds: empty for an OAuth row or a value that is not a key's JSON."""
-    fields = dict(zip(columns, row, strict=True))
+def _row(columns: tuple[str, ...], values: tuple[object, ...]) -> Row:
+    fields = dict(zip(columns, values, strict=True))
+    kind: Kind | None = None
     key = ""
-    with contextlib.suppress(TypeError, json.JSONDecodeError):  # a value that is not JSON holds no key
-        value = json.loads(str(fields.get("value", "")))
-        if isinstance(value, dict) and value.get("type") == "key" and isinstance(value.get("key"), str):
-            key = value["key"]
-    return str(fields.get("id", "")), key
+    with contextlib.suppress(TypeError, json.JSONDecodeError):  # a value that is not JSON is no row a host takes
+        match json.loads(str(fields.get("value", ""))):
+            case {"type": "key", "key": str(held)} if held:
+                kind, key = "key", held
+            case {"type": "external"}:
+                kind = "external"
+    return Row(columns, values, str(fields.get("id", "")), kind, key)

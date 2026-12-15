@@ -31,9 +31,10 @@ def add(commands: Commands) -> None:
     up = host_commands.add_parser(
         "up",
         help="build and start a scratch host for an arm",
-        description="Build a scratch OpenCode host for the arm under the hosts root, copy its provider's one API-key "
-        "row from the live store into the host's own, and start its server. Exit 3 if any step fails, leaving the "
-        "home with no server running and no credential row in it.",
+        description="Build a scratch OpenCode host for the arm under the hosts root, copy its provider's one "
+        "credential row from the live store into the host's own, and start its server, with your setup token where the "
+        f"provider is {host_rules.CLAUDE_AGENT}. Exit 3 if any step fails, leaving the home with no server running, no "
+        "credential row and no token in it.",
     )
     up.add_argument("arm", type=Path, help="the arm's TOML file")
     up.add_argument("--name", help="the host's name; default: the arm's name")
@@ -54,9 +55,9 @@ def add(commands: Commands) -> None:
     down = host_commands.add_parser(
         "down",
         help="stop a host and remove its credential",
-        description="Stop the host's server, delete its credential row, vacuum its store and check that the key is "
-        "in none of the store's files, then remove its password. Exit 1 if the key is still there, which --purge "
-        "then removes with the home.",
+        description="Stop the host's server, delete its credential row, vacuum its store and check that no file of "
+        "its home holds the key or the setup token, then remove its password and its copy of the token. Exit 1 if "
+        "either is still there, which --purge then removes with the home.",
     )
     down.add_argument("name", help="the host")
     down.add_argument("--purge", action="store_true", help="remove the host's home too, and its checkouts")
@@ -116,6 +117,11 @@ def _build(loaded: config.Config, arm: Arm, arm_path: Path) -> host.Build:
     integration = host_rules.credential_integration(arm, settings.credential)
     if integration is None:
         raise UsageError(f"arm {arm.name} pins no model: name the provider whose key a host takes, [host] credential")
+    if integration == host_rules.CLAUDE_AGENT and settings.claude_token is None:
+        raise UsageError(
+            f"arm {arm.name} runs on {integration}: save what `claude setup-token` prints in a file only you can read, "
+            "and name it, [host] claude_token"
+        )
     return host.Build(
         arm=arm,
         arm_path=arm_path.absolute(),
@@ -123,6 +129,7 @@ def _build(loaded: config.Config, arm: Arm, arm_path: Path) -> host.Build:
         base=base,
         base_sha256=base_sha256,
         integration=integration,
+        claude_token=settings.claude_token,
         omh_repo=settings.omh_repo,
         live_store=settings.live_store,
         tools=settings.tools,
@@ -177,18 +184,18 @@ def _host_down(args: argparse.Namespace) -> int:
     print(f"host {args.name}: {server}")
     if done.leftovers and done.purged:
         print(f"host {args.name}: the credential key was still in {', '.join(done.leftovers)}: removed with the home")
-        log.error("host down: the store held the key outside its credential rows")
+        log.error("host down: the home held the key outside its credential rows")
         return Exit.FOUND
     if done.leftovers:
         print(f"host {args.name}: the credential key is still in {', '.join(done.leftovers)}")
         log.error(
-            "host down: the key outlived its row: bench host down %s again once nothing holds the store, or with "
-            "--purge to remove it with the home",
+            "host down: the key outlived its row: bench host down %s again once those files no longer hold it, or with "
+            "--purge to remove them with the home",
             args.name,
         )
         return Exit.FOUND
     rows = f"{done.deleted} credential row{'s' * (done.deleted != 1)} deleted"
-    print(f"host {args.name}: {rows}; the store vacuumed, and none of its files holds a key")
+    print(f"host {args.name}: {rows}; the store vacuumed, and no file of the home holds a key")
     if done.purged:
         print(f"host {args.name}: home removed")
     if done.server == "not this host's":

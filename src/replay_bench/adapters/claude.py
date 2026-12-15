@@ -29,6 +29,8 @@ from replay_bench.domain.model import SessionResult
 from replay_bench.domain.parse import FormatError, parse_session_result
 
 PROGRAM = "claude"
+TOKEN_VARIABLE = "CLAUDE_CODE_OAUTH_TOKEN"
+"""Where Claude Code reads a setup token from, ahead of any login it finds."""
 TOOLS = ("Read", "Grep", "Glob")
 VERSION_TIMEOUT_S = 30.0
 GRACE_S = 5.0

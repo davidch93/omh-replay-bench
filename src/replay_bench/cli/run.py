@@ -262,19 +262,20 @@ def _planned(
 
 
 def _host_access(home: host.Home, record: HostRecord) -> tuple[str, str, str | None]:
-    """The host's server URL and password, and the API key its store holds, which no events file may keep.
+    """The host's server URL and password, and the API key or setup token it signs in with, which no events file may
+    keep.
 
     Raises:
-        Ended: the host is not up, or its password or store cannot be read (exit 1).
+        Ended: the host is not up, or its password, setup token or store cannot be read (exit 1).
     """
     if record.server is None or record.credential is None:
         raise Ended(Exit.FOUND, f"host {home.name} is not up: bench host down {home.name} --purge, then bench host up")
     try:
         password = home.password.read_text(encoding="utf-8").strip()
-        key = credential.key_of(home.store, record.credential.id)
+        key = host.secret(home, record.credential)
     except (OSError, credential.CredentialError) as error:
         raise Ended(Exit.FOUND, f"host {home.name}: {error}") from error
-    return record.server.url, password, key or None
+    return record.server.url, password, key
 
 
 def _check_resume(existing: store.RunReading, facts: RunFacts, step_bound: int | None) -> None:

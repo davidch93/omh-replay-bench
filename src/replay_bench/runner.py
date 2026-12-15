@@ -76,7 +76,7 @@ class Plan:
     refused: tuple[str, ...]
     """What no brief and no tool call may name."""
     credential_key: str | None
-    """The host's API key, which no events file may hold."""
+    """The host's API key or setup token, which no events file may hold."""
     spent_usd: float
     """What the run spent before this invocation, at list price: its kept items and every earlier attempt. The budget
     counts it."""

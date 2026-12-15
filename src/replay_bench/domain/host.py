@@ -40,6 +40,10 @@ CLI_VERSION = re.compile(r"v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$")
 LOADED = ("active", "failed")
 """The plugin states that end a load."""
 
+CLAUDE_AGENT = "claude-agent"
+"""The provider that runs its models through Claude Code, on the maintainer's subscription. A host on it signs in with
+a setup token, where a host on any other provider takes its API key."""
+
 OMH_PLUGIN = PurePath("packages", "opencode2")
 """Where an omh tree holds its OpenCode plugin: the package a host on an omh commit loads, from its sources."""
 
@@ -49,8 +53,8 @@ def agent_of(arm: Arm) -> str:
 
 
 def credential_integration(arm: Arm, default: str | None) -> str | None:
-    """The provider whose API key the host takes: the one the arm's model pin names, or else `default`, the config's
-    provider for an arm that leaves the model to OMH's tier binding."""
+    """The provider the host signs in to: the one the arm's model pin names, or else `default`, the config's provider
+    for an arm that leaves the model to OMH's tier binding."""
     return arm.model.split("/", 1)[0] if arm.model is not None else default
 
 
