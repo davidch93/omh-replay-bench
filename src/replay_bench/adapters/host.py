@@ -434,12 +434,23 @@ def _stage_commit(omh_root: Path, repo: Path, commit: str, bun: Path, search_pat
         )
         if done.returncode != 0:
             raise HostError(f"bun install in omh commit {commit[:12]} exited {done.returncode}: {_tail(done.stderr)}")
-        staging.rename(staged)
+        _place(staging, staged)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     finally:
         archive.unlink(missing_ok=True)
+
+
+def _place(staging: Path, staged: Path) -> None:
+    """Move a tree built in `staging` into place at `staged`, whole. Where another host's `up` placed one there first,
+    from the same commit or CLI version, that one stays, and `staging` is removed."""
+    try:
+        staging.rename(staged)
+    except OSError:
+        if not staged.is_dir():
+            raise
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _stage_cli(cli_root: Path, version: str, search_path: str) -> Path:
@@ -468,7 +479,7 @@ def _stage_cli(cli_root: Path, version: str, search_path: str) -> Path:
             )
             if done.returncode != 0:
                 raise HostError(f"npm install @opencode/cli@{version} exited {done.returncode}: {_tail(done.stderr)}")
-            staging.rename(staged)
+            _place(staging, staged)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
