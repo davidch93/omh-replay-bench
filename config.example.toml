@@ -50,7 +50,7 @@
 # tools = ["git", "rg", "uv", "python3"]
 
 # Optional: variables each host's processes get, such as uv's caches shared with yours. HOME, PATH, TMPDIR, LANG,
-# XDG_*, OPENCODE_* and CLAUDE_CODE_OAUTH_TOKEN are refused: the host sets them itself.
+# XDG_*, OPENCODE_*, CLAUDE_CODE_OAUTH_TOKEN and CLAUDE_CODE_TMPDIR are refused: the host sets them itself.
 # [host.env]
 # UV_CACHE_DIR = "~/.cache/uv"
 

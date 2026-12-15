@@ -339,9 +339,10 @@ def test_the_hosts_server_runs_on_its_own_homes_with_none_of_the_maintainers_var
     home = hosts.home()
     seen = json.loads((home / "state" / "fake-env.json").read_text(encoding="utf-8"))
     assert "BENCH_PLANTED_SECRET" not in seen
-    assert (seen["HOME"], seen["XDG_DATA_HOME"], seen["PATH"]) == (
+    assert (seen["HOME"], seen["XDG_DATA_HOME"], seen["CLAUDE_CODE_TMPDIR"], seen["PATH"]) == (
         str(home),
         str(home / "data"),
+        str(home / "tmp"),
         f"{home / 'bin'}:/usr/bin:/bin",
     )
     assert seen["BENCH_SHARED_CACHE"] == str(hosts.root / "shared-cache")

@@ -31,6 +31,8 @@ from replay_bench.domain.parse import FormatError, parse_session_result
 PROGRAM = "claude"
 TOKEN_VARIABLE = "CLAUDE_CODE_OAUTH_TOKEN"
 """Where Claude Code reads a setup token from, ahead of any login it finds."""
+TMP_VARIABLE = "CLAUDE_CODE_TMPDIR"
+"""Where Claude Code keeps its sessions' temporary files: without it, `/tmp/claude-<uid>`, whatever `TMPDIR` says."""
 TOOLS = ("Read", "Grep", "Glob")
 VERSION_TIMEOUT_S = 30.0
 GRACE_S = 5.0

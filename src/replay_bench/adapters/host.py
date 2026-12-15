@@ -153,6 +153,7 @@ class Home:
             "HOME": str(self.path),
             "PATH": ":".join([str(self.bin), *SYSTEM_PATH]),
             "TMPDIR": f"{self.path / 'tmp'}/",
+            claude.TMP_VARIABLE: str(self.path / "tmp"),
             "LANG": "en_US.UTF-8",
             "XDG_CONFIG_HOME": str(self.path / "config"),
             "XDG_DATA_HOME": str(self.path / "data"),
