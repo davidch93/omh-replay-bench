@@ -100,7 +100,7 @@ Beside the runtime and layer rules above:
   internals. Never weaken a test to match broken code.
 - **Isolation from the outside.** No test touches the network, a model, or the live OpenCode service or its store.
   Fixtures are synthetic. `conftest.py` puts a `claude` that refuses to run first on every test's `PATH`, and a test
-  that grades puts `tests/fake_claude.py` before it.
+  that grades, or runs a host on the Claude subscription, puts `tests/fake_claude.py` before it.
 - **Config.** A test that reads config points `XDG_CONFIG_HOME` at its own temporary directory, so it never reads the
   maintainer's config. A test of `bench host` uses the `machine` fixture, which points every XDG home there too: a
   default the test's config leaves out would otherwise name the live OpenCode store. It also puts `tests/fake_bun.py`

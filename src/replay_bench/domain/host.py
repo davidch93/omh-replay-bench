@@ -1,5 +1,5 @@
 """What a scratch host is built from and what it must serve: its generated config, where it loads OMH from, the
-provider whose key it takes, the paths it refuses to live under, and each way what it serves can differ from its arm.
+provider it signs in to, the paths it refuses to live under, and each way what it serves can differ from its arm.
 
 Pure: `adapters/host.py` does the building, and asks this module what to build and whether the result fits.
 """

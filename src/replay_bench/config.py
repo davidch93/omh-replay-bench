@@ -63,7 +63,7 @@ class HostConfig:
     """`base`: the JSON file every host's `opencode.jsonc` is built on. `bench host up` and `check` refuse to run
     without one."""
     credential: str | None = None
-    """`credential`: the provider whose API key a host takes when its arm pins no model."""
+    """`credential`: the provider a host signs in to when its arm pins no model."""
     claude_token: Path | None = None
     """`claude_token`: the file that holds the setup token a host on the maintainer's Claude subscription signs in with.
     Only its path is config."""

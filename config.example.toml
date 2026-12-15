@@ -31,13 +31,12 @@
 # models run on, copied from your OpenCode config and pinned here, so an edit there cannot change a host built later.
 # It may also pin the default `model`, the `title` agent and `policies`. It cannot hold `plugin` or `plugins`.
 # base = "~/.config/omh-replay-bench/host-base.json"
-# The provider whose active API-key credential row a host copies from your OpenCode store when its arm pins no model.
-# An arm that pins `provider/model` takes that provider's row. Exactly one such row must exist; an OAuth row is never
-# taken.
+# The provider whose active credential row a host copies from your OpenCode store when its arm pins no model. An arm
+# that pins `provider/model` takes that provider's row: its API key's, or on `claude-agent` the row that holds no
+# secret. Exactly one such row must exist; an OAuth row is never taken.
 # credential = "example-gateway"
-# Required by an arm that pins `claude-agent/<model>`, which runs on your Claude subscription: the file that holds the
-# token `claude setup-token` printed, on one line, and that only you can read (chmod 600). Never put the token itself
-# here.
+# Required by a host on `claude-agent`, which runs on your Claude subscription: the file that holds the token
+# `claude setup-token` printed, on one line, and that only you can read (chmod 600). Never put the token itself here.
 # claude_token = "~/.config/omh-replay-bench/claude-token"
 # Required by an arm on an omh commit: a local clone of omh that holds the commit. It is only read: a host stages the
 # commit's tree with git archive, so the clone's branch, work tree and anything uncommitted never reach it. Fetch a

@@ -1,5 +1,6 @@
 """Headless Claude Code, as a matcher runs it: one `claude -p` session per bundle, which sees its prompt, its schema,
-the bundle it is handed and one checkout to read, and nothing else on this machine.
+the bundle it is handed and one checkout to read, and nothing else on this machine. A host on the maintainer's Claude
+subscription runs no session from here: it takes only the version and the variables its server's own `claude` reads.
 
 How each part of the command holds that, as probed on Claude Code 2.1.326 with planted files:
 
