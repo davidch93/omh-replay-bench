@@ -48,6 +48,7 @@ from replay_bench.domain.model import (
     RunFacts,
     RunManifest,
     RunSet,
+    Served,
     ServedAgent,
 )
 from replay_bench.domain.parse import FormatError
@@ -152,15 +153,15 @@ def _prepare_run(loaded: config.Config, args: argparse.Namespace) -> _Prepared:
     except (config.ConfigError, FormatError, store.StoreError, OSError) as error:
         raise UsageError(str(error)) from error
     selection = _run_selection(root, args, existing)
-    agent, opencode = _served_agent(loaded, arm, home, record, base)
+    served, agent = _served(loaded, arm, home, record, base)
     facts = run_rules.run_facts(
         arm,
         arm_path=str(args.arm.absolute()),
         arm_sha256=arm_sha256,
         host=name,
         record=record,
-        served=agent,
-        opencode=opencode,
+        served=served,
+        agent=agent,
         tool_commit=tool_commit("run"),
         started=date.today(),
     )
@@ -343,11 +344,11 @@ def _run_selection(root: Path, args: argparse.Namespace, existing: store.RunRead
     return selection
 
 
-def _served_agent(
+def _served(
     loaded: config.Config, arm: Arm, home: host.Home, record: HostRecord, base: Mapping[str, JsonValue]
-) -> tuple[ServedAgent, str]:
-    """The role's agent as the host serves it, and the version its CLI reports, once the host is checked against the
-    arm as `bench host check` checks it.
+) -> tuple[Served, ServedAgent]:
+    """What the host serves, and the role's agent of it, once the host is checked against the arm as `bench host check`
+    checks it.
 
     Raises:
         Ended: the host is not up (exit 1), or it serves other than the arm (exit 3).
@@ -362,7 +363,7 @@ def _served_agent(
             Exit.REFUSED, f"host {home.name} does not serve arm {arm.name}: bench host check {home.name}", lines
         )
     agent = next(agent for agent in served.agents if agent.id == host_rules.agent_of(arm))
-    return agent, served.opencode
+    return served, agent
 
 
 def _model(agent: ServedAgent) -> str:

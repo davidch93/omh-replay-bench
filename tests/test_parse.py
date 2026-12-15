@@ -482,6 +482,13 @@ def test_a_run_manifest_parses() -> None:
     )
 
 
+@pytest.mark.parametrize(("held", "read"), [({}, None), ({"claude": None}, None), ({"claude": "2.1.326"}, "2.1.326")])
+def test_a_run_manifest_reads_its_claude_code_version_where_it_records_one(
+    held: dict[str, Any], read: str | None
+) -> None:
+    assert parse.parse_run_manifest(MANIFEST | {"ran": RAN | held}, PATH).facts.claude == read
+
+
 @pytest.mark.parametrize(
     ("change", "names"),
     [

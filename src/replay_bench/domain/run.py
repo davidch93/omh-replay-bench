@@ -24,6 +24,7 @@ from replay_bench.domain.model import (
     Price,
     RunFacts,
     RunManifest,
+    Served,
     ServedAgent,
     Usage,
 )
@@ -132,25 +133,26 @@ def run_facts(
     arm_sha256: str,
     host: str,
     record: HostRecord,
-    served: ServedAgent,
-    opencode: str,
+    served: Served,
+    agent: ServedAgent,
     tool_commit: str | None,
     started: date,
 ) -> RunFacts:
-    """The facts a run of `arm` on host `host` rests on, from its record and what it serves: the agent `served` and
-    the CLI version `opencode`."""
+    """The facts a run of `arm` on host `host` rests on, from its record and what it serves, the role's `agent` of it
+    among them."""
     return RunFacts(
         arm=arm_path,
         arm_sha256=arm_sha256,
         role=arm.role,
         brief=arm.brief,
         host=host,
-        opencode=opencode,
+        opencode=served.opencode,
+        claude=served.claude,
         omh=record.omh,
         config_sha256=record.config_sha256,
         agent=ROLE_AGENTS[arm.role],
-        model=served.model,
-        system_sha256=served.system_sha256,
+        model=agent.model,
+        system_sha256=agent.system_sha256,
         tool_commit=tool_commit,
         started=started,
     )
@@ -160,6 +162,7 @@ RESUMED_FACTS: tuple[tuple[str, str], ...] = (
     ("role", "role"),
     ("brief", "brief shape"),
     ("opencode", "OpenCode"),
+    ("claude", "Claude Code"),
     ("omh", "OMH"),
     ("config_sha256", "host config"),
     ("agent", "agent"),
