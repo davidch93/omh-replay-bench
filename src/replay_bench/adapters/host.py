@@ -2,6 +2,7 @@
 
 A host home holds `config/ data/ state/ cache/ tmp/ bin/ work/` (the host's own XDG homes, `TMPDIR`, `PATH` and the
 runner's checkouts), with `host.json` (its record), `password`, `serve.log`, and under `omh/dist` its copy of a bundle.
+A host on the maintainer's Claude subscription holds `claude-token` too, the setup token its server signs in with.
 Its processes run with `HOME` at the home and every XDG home inside it, so nothing they write reaches the live
 OpenCode's store, config or service, nor the maintainer's own dotfiles. The CLI is staged by bun once per version under
 the hosts root's `.cli/`, never taken from the maintainer's own install, so an upgrade cannot change a host. An omh
@@ -14,7 +15,6 @@ and `up` cleans up a step that failed with `down` itself.
 """
 
 import base64
-import contextlib
 import dataclasses
 import hashlib
 import json
@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from replay_bench.adapters import credential, git, proc
+from replay_bench.adapters import claude, credential, git, proc
 from replay_bench.domain import host as rules
 from replay_bench.domain.model import (
     Arm,
@@ -55,6 +55,7 @@ from replay_bench.domain.parse import (
 
 RECORD_FILE = "host.json"
 PASSWORD_FILE = "password"
+TOKEN_FILE = "claude-token"
 LOG_FILE = "serve.log"
 CLI_CACHE = ".cli"
 """Under the hosts root: one staged OpenCode CLI per version, beside bun's package cache, `.bun`. A host's name never
@@ -112,6 +113,11 @@ class Home:
         return self.path / PASSWORD_FILE
 
     @property
+    def token(self) -> Path:
+        """The setup token of a host on the maintainer's Claude subscription, while it is up."""
+        return self.path / TOKEN_FILE
+
+    @property
     def log(self) -> Path:
         return self.path / LOG_FILE
 
@@ -165,20 +171,22 @@ class Build:
     base: Mapping[str, JsonValue]
     base_sha256: str
     integration: str
-    """The provider whose one API-key row the host takes."""
+    """The provider whose one credential row the host takes."""
+    claude_token: Path | None
+    """The file that holds the setup token a host on `rules.CLAUDE_AGENT` signs in with; any other host needs none."""
     omh_repo: Path | None
     """The local omh clone a commit arm's tree is archived from; an arm on a bundle or on no OMH needs none."""
     live_store: Path
     tools: tuple[str, ...]
     search_path: str
-    """The maintainer's `PATH`: where `tools` and `bun` are found."""
+    """The maintainer's `PATH`: where `tools`, `bun` and `claude` are found."""
     env: Mapping[str, str]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Down:
-    """What `down` did: how the server ended, how many credential rows it deleted, and the store files that still
-    held a removed key, which must be none. With `purged` those files went with the home."""
+    """What `down` did: how the server ended, how many credential rows it deleted, and the files of its home that still
+    held a removed key or the setup token, which must be none. With `purged` those files went with the home."""
 
     server: ServerEnd | None
     """None when the record names no server."""
@@ -229,8 +237,11 @@ def up(home: Home, build: Build, *, cli_root: Path, omh_root: Path) -> HostRecor
         raise HostExists(
             f"host {home.name} exists at {home.path}: bench host down {home.name} --purge, or --name another"
         )
-    row = credential.find(build.live_store, build.integration)
+    login = _claude_login(build)
+    row = credential.find(build.live_store, build.integration, "key" if login is None else "external")
     tools = _resolve_tools(build.tools, build.search_path)
+    if login is not None:
+        tools[claude.PROGRAM] = login.program
     bun = _resolve_bun(build.search_path)
     source = _omh_source(build)
     config = config_of(home, build.arm, build.base, omh_root)
@@ -250,9 +261,12 @@ def up(home: Home, build: Build, *, cli_root: Path, omh_root: Path) -> HostRecor
         home.config.parent.mkdir(parents=True, exist_ok=True)
         home.config.write_bytes(config)
         _link(home, _stage_cli(cli_root, build.arm.opencode, bun), tools)
-        _write_password(home)
+        # A server started without a password picks its own, which no client of this tool could then send.
+        _write_private(home.password, secrets.token_urlsafe(32))
         record = _first_boot(home, build, record)
         credential.copy(row, home.store)
+        if login is not None:
+            _write_private(home.token, login.token)
         record = _write_record(
             home, dataclasses.replace(record, credential=HostCredential(integration=build.integration, id=row.id))
         )
@@ -303,6 +317,19 @@ def served(home: Home, record: HostRecord, env: Mapping[str, str]) -> Served:
         time.sleep(POLL_S)
 
 
+def secret(home: Home, held: HostCredential) -> str | None:
+    """What the host signs in to its provider with, which nothing a run keeps may hold: its setup token, or the API key
+    of the row it took.
+
+    Raises:
+        OSError: the host's setup token cannot be read.
+        credential.CredentialError: its store cannot be read.
+    """
+    if held.integration == rules.CLAUDE_AGENT:
+        return home.token.read_text(encoding="utf-8").strip()
+    return credential.key_of(home.store, held.id) or None
+
+
 def interrupt(home: Home, record: HostRecord, session: str, directory: Path) -> bool:
     """Stop the agent of session `session`, opened in `directory`, if it is running on the host's server: killing a
     client of the server leaves its session running there. Returns whether one was running.
@@ -319,10 +346,11 @@ def interrupt(home: Home, record: HostRecord, session: str, directory: Path) -> 
 
 
 def down(home: Home, record: HostRecord, *, live_store: Path, purge: bool = False) -> Down:
-    """Stop the host's server, delete its credential rows, vacuum its store and check that no removed key is left in
-    any of the store's files; then remove the password, and with `purge` the whole home. A home that is down already
-    goes through the same checks. A key still found is reported, and `purge` removes it with the home: a copy outside
-    the credential rows is one no later `down` could reach.
+    """Stop the host's server, delete its credential rows, vacuum its store and check that no file of its home still
+    holds a removed key or the setup token; then remove the password and the token's own file, and with `purge` the
+    whole home. A home that is down already goes through the same checks. A key still found is reported, and `purge`
+    removes it with the home: a copy outside the credential rows, such as one a role printed, is one no later `down`
+    could reach.
 
     The server is stopped only when its recorded process runs this host's CLI: a process id the system has since
     given to another process is left running, and reported.
@@ -336,20 +364,22 @@ def down(home: Home, record: HostRecord, *, live_store: Path, purge: bool = Fals
         record = _write_record(home, dataclasses.replace(record, server=None))
     try:
         deleted = credential.delete(home.store)
-        keys = deleted
-        if not keys and record.credential is not None:
+        keys = [row.key for row in deleted]
+        if not deleted and record.credential is not None:
             # The rows went in an earlier down that stopped short of its proof: search for the live row's key.
-            keys = tuple(key for key in [credential.key_of(live_store, record.credential.id)] if key)
+            keys.append(credential.key_of(live_store, record.credential.id))
+        if (token := _token(home)) is not None:
+            keys.append(token)
         credential.vacuum(home.store)
-        left = tuple(credential.leftovers(home.store, keys))
+        left = tuple(name for name in credential.leftovers(home.path, keys) if name != TOKEN_FILE)
     except credential.CredentialError as error:
         raise HostError(f"host {home.name}: {error}") from error
     purged = purge and server != "not this host's"
     if purged:
         shutil.rmtree(home.path)
     elif not left:
-        with contextlib.suppress(FileNotFoundError):
-            home.password.unlink()
+        for private in (home.password, home.token):
+            private.unlink(missing_ok=True)
         _write_record(home, dataclasses.replace(record, credential=None))
     return Down(server=server, deleted=len(deleted), leftovers=left, purged=purged)
 
@@ -500,6 +530,33 @@ def _resolve_tools(tools: tuple[str, ...], search_path: str) -> dict[str, Path]:
     return {tool: Path(found) for tool, found in resolved.items() if found is not None}
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ClaudeLogin:
+    """What a host on the maintainer's Claude subscription runs its models with."""
+
+    program: Path
+    """Claude Code's own file, past the links an update repoints, so the host stays on the version it came up with."""
+    token: str = dataclasses.field(repr=False)
+
+
+def _claude_login(build: Build) -> _ClaudeLogin | None:
+    """What the host signs in to Claude with, checked before anything is built; None for any other provider."""
+    if build.integration != rules.CLAUDE_AGENT:
+        return None
+    if build.claude_token is None:
+        raise HostError(f"an arm on {rules.CLAUDE_AGENT} needs the config's [host] claude_token: a setup token's file")
+    if (program := shutil.which(claude.PROGRAM, path=build.search_path)) is None:
+        raise HostError(f"claude is not on your PATH: a host on {rules.CLAUDE_AGENT} runs its models with it")
+    return _ClaudeLogin(program=Path(program).resolve(), token=credential.read_token(build.claude_token))
+
+
+def _token(home: Home) -> str | None:
+    try:
+        return home.token.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+
+
 def _link(home: Home, binary: Path, tools: Mapping[str, Path]) -> None:
     home.binary.symlink_to(binary)
     for tool, program in tools.items():
@@ -509,12 +566,11 @@ def _link(home: Home, binary: Path, tools: Mapping[str, Path]) -> None:
         raise HostError(f"the host's PATH reaches {', '.join(reachable)}: a host never runs them")
 
 
-def _write_password(home: Home) -> None:
-    """A random password, readable by its owner alone. A server started without one picks its own, which no client
-    of this tool could then send."""
-    descriptor = os.open(home.password, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+def _write_private(path: Path, text: str) -> None:
+    """Write `text` to a new file at `path` that its owner alone can read."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-        file.write(secrets.token_urlsafe(32) + "\n")
+        file.write(text + "\n")
 
 
 def _first_boot(home: Home, build: Build, record: HostRecord) -> HostRecord:
@@ -528,10 +584,13 @@ def _first_boot(home: Home, build: Build, record: HostRecord) -> HostRecord:
 
 
 def _serve(home: Home, extra: Mapping[str, str]) -> HostServer:
-    """Start the server on a port the system picks, and return it once it answers an authenticated request."""
+    """Start the server on a port the system picks, and return it once it answers an authenticated request. It alone is
+    given the host's setup token, where the home holds one: no client of it, nor an item's `uv sync`, runs with it."""
     password = home.password.read_text(encoding="utf-8").strip()
     offset = home.log.stat().st_size if home.log.exists() else 0
     env = home.env(extra) | {"OPENCODE_PASSWORD": password}
+    if (token := _token(home)) is not None:
+        env[claude.TOKEN_VARIABLE] = token
     pid = proc.start([str(home.binary), *SERVE_ARGS], env=env, cwd=home.path, log=home.log)
     try:
         url = _await_listening(home, pid, offset)

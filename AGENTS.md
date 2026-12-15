@@ -35,7 +35,7 @@ purpose, update the rule in the same commit.
 | --- | --- | --- |
 | domain | `domain/` | itself and the stdlib. No I/O, clock, environment or subprocess. |
 | roles | `roles/` | domain |
-| adapters | `adapters/` | domain and `proc.py`. `host.py` may also import `credential.py` and `git.py`, and `checkout.py` `git.py`. |
+| adapters | `adapters/` | domain and `proc.py`. `host.py` may also import `claude.py`, `credential.py` and `git.py`, and `checkout.py` `git.py`. |
 | app | `config.py` | domain |
 | | `report.py` | domain: it renders scores, comparisons, a round's check, and a calibration's sheet and agreement, and reads nothing |
 | | `guard.py` | the stdlib |
@@ -89,7 +89,8 @@ Beside the runtime and layer rules above:
 - Resuming a run on a host whose served facts differ from its manifest.
 - A run with no budget, or a full run on a new model or provider with no 2-item pilot first.
 - Copying anything from the live OpenCode store except the one credential row.
-- Leaving that credential row behind after `bench host down`.
+- Leaving that credential row, or a host's setup token, behind after `bench host down`.
+- Giving a host's setup token to any process but its server, or writing it to a config, a record or an event.
 - Any write to the live OpenCode service, its store or its config, or to a field repo.
 - Tuning a prompt on a set, then scoring it on that same set as evidence.
 

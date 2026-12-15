@@ -35,6 +35,10 @@
 # An arm that pins `provider/model` takes that provider's row. Exactly one such row must exist; an OAuth row is never
 # taken.
 # credential = "example-gateway"
+# Required by an arm that pins `claude-agent/<model>`, which runs on your Claude subscription: the file that holds the
+# token `claude setup-token` printed, on one line, and that only you can read (chmod 600). Never put the token itself
+# here.
+# claude_token = "~/.config/omh-replay-bench/claude-token"
 # Required by an arm on an omh commit: a local clone of omh that holds the commit. It is only read: a host stages the
 # commit's tree with git archive, so the clone's branch, work tree and anything uncommitted never reach it. Fetch a
 # commit there before an arm names it. A host installs the tree's dependencies with the bun on your PATH.
@@ -46,7 +50,7 @@
 # tools = ["git", "rg", "uv", "python3"]
 
 # Optional: variables each host's processes get, such as uv's caches shared with yours. HOME, PATH, TMPDIR, LANG,
-# XDG_* and OPENCODE_* are refused: the host sets them to its own homes.
+# XDG_*, OPENCODE_* and CLAUDE_CODE_OAUTH_TOKEN are refused: the host sets them itself.
 # [host.env]
 # UV_CACHE_DIR = "~/.cache/uv"
 

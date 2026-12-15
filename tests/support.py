@@ -52,6 +52,10 @@ PLANTED_KEY = "sk-planted-0123456789abcdef0123456789"
 OTHER_KEYS = ("sk-inactive-0123456789abcdef", "sk-other-provider-0123456789abcdef")
 """Keys of live rows a host never takes: an inactive row of the same provider, and another provider's active one."""
 
+CLAUDE_PIN = "claude-agent/sonnet"
+PLANTED_TOKEN = "planted-setup-token-0123456789abcdef"
+"""The setup token `Machine.on_claude` saves for a host on the maintainer's Claude subscription."""
+
 CREDENTIAL_TABLE = """CREATE TABLE `credential` (
   `id` text PRIMARY KEY, `integration_id` text, `label` text NOT NULL, `value` text NOT NULL,
   `connector_id` text, `method_id` text, `active` integer, `time_created` integer NOT NULL,
@@ -351,8 +355,22 @@ class Machine:
 
     @property
     def bun(self) -> Path:
-        """The directory that holds the fake `bun`."""
+        """The directory that holds the fake `bun`, and the fake `claude` once `on_claude` has run."""
         return self.root / "bun-bin"
+
+    @property
+    def token(self) -> Path:
+        """The file `on_claude` saves the setup token in."""
+        return self.root / "claude-token"
+
+    def on_claude(self) -> None:
+        """Move the machine's arm to the maintainer's Claude subscription: its pin, the setup token's file, the config
+        that names it, and a fake `claude` on `PATH`."""
+        self.arm.write_text(self.arm.read_text(encoding="utf-8").replace(PIN, CLAUDE_PIN), encoding="utf-8")
+        self.token.write_text(PLANTED_TOKEN + "\n", encoding="utf-8")
+        self.token.chmod(0o600)
+        install_claude(self.bun)
+        self.config(claude_token=str(self.token))
 
     def bun_calls(self) -> list[dict[str, Any]]:
         """Each call of the fake `bun`, in order."""
@@ -388,7 +406,7 @@ class Machine:
 
     def config(self, *, hosts_root: str | None = None, booked_zero: tuple[str, ...] = (), **host: object) -> None:
         """Rewrite the config, with `hosts_root` in place of the machine's, the providers `booked_zero` books at $0,
-        and `host` replacing or adding `[host]` keys, or with None leaving one out. The served model's list price is
+        and `host` replacing or adding `[host]` keys, or with None leaving one out. Each pinned model's list price is
         $1 a million tokens of each kind."""
         root = self.root
         keys: dict[str, object] = {
@@ -410,7 +428,10 @@ class Machine:
             "[fields]",
             f"roots = [{json.dumps(str(self.field_root))}]",
             "[prices]",
-            f'"{PIN.split("#")[0]}" = {{ input = 1, output = 1, cache_read = 1, cache_write = 1 }}',
+            *(
+                f'"{pin.split("#")[0]}" = {{ input = 1, output = 1, cache_read = 1, cache_write = 1 }}'
+                for pin in (PIN, CLAUDE_PIN)
+            ),
             "[providers]",
             f"booked_zero = {json.dumps(list(booked_zero))}",
         ]
@@ -450,6 +471,7 @@ def write_live_store(path: Path) -> None:
         ("cred_inactive", PROVIDER, 0, {"type": "key", "key": OTHER_KEYS[0]}),
         ("cred_oauth", PROVIDER, 1, {"type": "oauth", "refresh": "r", "access": "a", "expires": 1}),
         ("cred_other", "other-provider", 1, {"type": "key", "key": OTHER_KEYS[1]}),
+        ("cred_claude", "claude-agent", 1, {"type": "external", "methodID": "claude-login"}),
     ]
     with contextlib.closing(sqlite3.connect(path)) as connection:
         connection.execute("PRAGMA journal_mode=WAL")
@@ -459,6 +481,12 @@ def write_live_store(path: Path) -> None:
             [(row_id, integration, row_id, json.dumps(value), active) for row_id, integration, active, value in rows],
         )
         connection.commit()
+
+
+def holding_the_token(root: Path) -> list[str]:
+    """The files below `root` that hold the planted setup token, each by its path there."""
+    files = [path for path in root.rglob("*") if path.is_file() and not path.is_symlink()]
+    return sorted(str(path.relative_to(root)) for path in files if PLANTED_TOKEN.encode() in path.read_bytes())
 
 
 def store_files(store: Path) -> dict[str, bytes]:

@@ -38,7 +38,8 @@ commit = "a5a1e3aac8a87d4f34c4bcad9530ea8820f29500"
 # example = "value"
 
 # Optional: pin the role's model as provider/model, applied as the host's agents.<agent>.model, so only the model
-# moves. The host takes this provider's API key; with no pin, it takes the config's [host] credential's.
+# moves. The host takes this provider's API key; with no pin, it takes the config's [host] credential's. A pin on
+# claude-agent, such as "claude-agent/sonnet", runs on your Claude subscription, with the config's [host] claude_token.
 # [model]
 # pin = "example-provider/example-model"
 

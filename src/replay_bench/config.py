@@ -41,8 +41,9 @@ REFUSED_TOOLS = (*OFF_PATH, HOST_BINARY)
 CLI is linked under."""
 MODEL_ID = re.compile(r"[^/\s#]+/[^\s#]+")
 """A `[prices]` key, matched whole: `provider/model`. A variant moves no price."""
-REFUSED_ENV = re.compile(r"HOME|PATH|TMPDIR|LANG|XDG_\w*|OPENCODE_\w*")
-"""Variables the host sets for itself, which `[host.env]` cannot replace: they are what keeps it off the live homes."""
+REFUSED_ENV = re.compile(r"HOME|PATH|TMPDIR|LANG|XDG_\w*|OPENCODE_\w*|CLAUDE_CODE_OAUTH_TOKEN")
+"""Variables the host sets for itself, which `[host.env]` cannot replace: they are what keeps it off the live homes, and
+the setup token, which belongs in `claude_token`'s file and never in the config."""
 
 
 class ConfigError(Exception):
@@ -63,6 +64,9 @@ class HostConfig:
     without one."""
     credential: str | None = None
     """`credential`: the provider whose API key a host takes when its arm pins no model."""
+    claude_token: Path | None = None
+    """`claude_token`: the file that holds the setup token a host on the maintainer's Claude subscription signs in with.
+    Only its path is config."""
     omh_repo: Path | None = None
     """`omh_repo`: a local clone of omh, which a commit arm's tree is archived from. Read only: its work tree, its
     branch and anything uncommitted never reach a host."""
@@ -193,7 +197,7 @@ def load_arm(path: Path) -> Arm:
     return arm
 
 
-HOST_KEYS = {"base", "credential", "omh_repo", "store", "tools", "env"}
+HOST_KEYS = {"base", "claude_token", "credential", "omh_repo", "store", "tools", "env"}
 PRICE_KEYS = ("input", "output", "cache_read", "cache_write")
 
 
@@ -250,6 +254,7 @@ def _host(table: dict[str, Any], default: HostConfig, path: Path) -> HostConfig:
         search_path=default.search_path,
         base=_root(table["base"], "host.base", path) if "base" in table else None,
         credential=_name(table, "credential", path),
+        claude_token=_root(table["claude_token"], "host.claude_token", path) if "claude_token" in table else None,
         omh_repo=_root(table["omh_repo"], "host.omh_repo", path) if "omh_repo" in table else None,
         tools=tuple(tools),
         env={name: str(Path(value).expanduser()) if value.startswith("~") else value for name, value in env.items()},

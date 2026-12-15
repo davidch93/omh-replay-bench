@@ -19,7 +19,7 @@ from replay_bench import cli, config
 from replay_bench.adapters import proc
 from replay_bench.roles import reviewer
 
-from support import PIN, PLANTED_KEY, Kit, Machine, bench, fakes, git, seed_set
+from support import PIN, PLANTED_KEY, PLANTED_TOKEN, Kit, Machine, bench, fakes, git, holding_the_token, seed_set
 
 KEYS = ("widgets-1", "widgets-2")
 GONE_WITHIN_S = 10.0
@@ -30,13 +30,29 @@ STARTED_WITHIN_S = 30.0
 def up(machine: Machine, kit: Kit) -> Iterator[Machine]:
     """A host up for the machine's arm, and set `first` of two items, each labelled with one defect. Every process a
     host of the test started is stopped at its end, so no fake outlives a failing test."""
+    with host_up(machine, kit):
+        yield machine
+
+
+@pytest.fixture
+def up_on_claude(machine: Machine, kit: Kit) -> Iterator[Machine]:
+    """`up`, with the machine's arm on the maintainer's Claude subscription."""
+    machine.on_claude()
+    with host_up(machine, kit):
+        yield machine
+
+
+@contextmanager
+def host_up(machine: Machine, kit: Kit) -> Generator[None]:
     for key in KEYS:
         kit.item(key, [kit.defect("D1")])
     seed_set(kit)
     assert bench("host", "up", machine.arm) == cli.Exit.OK
-    yield machine
-    for pid in fakes(machine.root):
-        proc.stop(pid, grace_s=GONE_WITHIN_S)
+    try:
+        yield
+    finally:
+        for pid in fakes(machine.root):
+            proc.stop(pid, grace_s=GONE_WITHIN_S)
 
 
 @contextmanager
@@ -378,6 +394,17 @@ def test_an_event_holding_the_hosts_key_is_kept_only_redacted(up: Machine) -> No
     events = (up.root / "data" / "runs" / "r1" / "widgets-1.events.jsonl").read_text(encoding="utf-8")
     assert (PLANTED_KEY in events, "<the host's credential key>" in events) == (False, True)
     assert findings(up, "widgets-1")["leak_paths"] == ["the host's credential key"]
+
+
+def test_a_run_on_claude_keeps_the_setup_token_out_of_its_events_records_and_commands(up_on_claude: Machine) -> None:
+    machine = up_on_claude
+    plant(machine, widgets_1={"tool": {"command": f"echo {PLANTED_TOKEN}"}})
+
+    assert run(machine) == cli.Exit.OK
+    assert findings(machine, "widgets-1")["leak_paths"] == ["the host's credential key"]
+    assert holding_the_token(machine.root / "data") == []
+    assert holding_the_token(machine.home()) == ["claude-token"]
+    assert [call["token"] for call in calls(machine)] == [False, False]  # the server alone signs in
 
 
 def test_the_roles_gh_answers_with_the_items_issue_as_it_stood_and_refuses_the_rest(up: Machine) -> None:
