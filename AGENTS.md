@@ -103,8 +103,8 @@ Beside the runtime and layer rules above:
 - **Config.** A test that reads config points `XDG_CONFIG_HOME` at its own temporary directory, so it never reads the
   maintainer's config. A test of `bench host` uses the `machine` fixture, which points every XDG home there too: a
   default the test's config leaves out would otherwise name the live OpenCode store. It also puts `tests/fake_bun.py`
-  first on `PATH`, since a real `bun install` of an omh commit would reach the network, and names a synthetic omh clone
-  as `[host] omh_repo`.
+  first on `PATH`, since a real `bun` would reach the network for the CLI and an omh commit's dependencies, and names a
+  synthetic omh clone as `[host] omh_repo`.
 - **Isolation between tests.** Each test stands alone: no shared mutable state, no ordering between tests.
 - **Shared helpers.** Fixtures live in `tests/conftest.py`, and the helpers they share with test modules in
   `tests/support.py`, which a test imports by name.

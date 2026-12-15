@@ -53,6 +53,15 @@ def holding_the_key(store: Path, key: str = PLANTED_KEY) -> list[str]:
     return [name for name, content in store_files(store).items() if key.encode() in content]
 
 
+def none_arm(machine: Machine) -> Path:
+    """The machine's arm on no OMH, named `none-model-large`."""
+    text = machine.arm.read_text(encoding="utf-8")
+    omh = text[text.index("[omh]") : text.index("[model]")]
+    path = machine.root / "none-model-large.toml"
+    path.write_text(text.replace(omh, "").replace('name = "example"', 'name = "none-model-large"'), encoding="utf-8")
+    return path
+
+
 def test_up_check_down_runs_clean_and_leaves_no_byte_of_the_key(hosts: Machine) -> None:
     assert bench("host", "up", hosts.arm) == cli.Exit.OK
     assert holding_the_key(host_store(hosts)) == ["opencode.db"]
@@ -282,11 +291,7 @@ def test_check_names_the_commit_its_host_serves_and_fails_once_the_arm_names_ano
 def test_an_arm_on_no_omh_loads_no_plugin_and_its_check_passes(
     hosts: Machine, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    alone = hosts.root / "none-model-large.toml"
-    text = hosts.arm.read_text(encoding="utf-8")
-    omh = text[text.index("[omh]") : text.index("[model]")]
-    alone.write_text(text.replace(omh, "").replace('name = "example"', 'name = "none-model-large"'), "utf-8")
-    assert bench("host", "up", alone) == cli.Exit.OK
+    assert bench("host", "up", none_arm(hosts)) == cli.Exit.OK
     home = hosts.home("none-model-large")
 
     written = json.loads((home / "config" / "opencode" / "opencode.jsonc").read_text(encoding="utf-8"))
@@ -335,7 +340,7 @@ def test_up_refuses_a_commit_arm_when_the_config_names_no_omh_clone(
     assert not hosts.home().exists()
 
 
-def test_up_refuses_a_commit_arm_when_no_bun_is_on_the_path(
+def test_up_refuses_when_no_bun_is_on_the_path(
     hosts: Machine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
@@ -577,37 +582,26 @@ def bench_state(capsys: pytest.CaptureFixture[str]) -> str:
     return capsys.readouterr().out.split(",")[0].split(": ")[-1]
 
 
-def test_up_stages_the_cli_from_npm_when_its_version_is_not_staged(
+def test_up_stages_the_cli_with_bun_when_its_version_is_not_staged(
     hosts: Machine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    staged = hosts.hosts / ".cli" / OPENCODE
-    package = hosts.root / "cli-fake"
-    (staged / "node_modules" / "@opencode" / "cli-fake").rename(package)
-    shutil.rmtree(staged)
-    # Installs the fake CLI into its working directory, where `npm install` puts a package.
-    install(hosts, monkeypatch, f"shutil.copytree({str(package)!r}, 'node_modules/@opencode/cli-fake')")
+    monkeypatch.setenv("BENCH_PLANTED_SECRET", "x")
+    write_json(hosts.bun / "fake-bun.json", {"cli": str(hosts.unstage_cli())})
 
     assert bench("host", "up", hosts.arm) == cli.Exit.OK
-    assert (staged / "package.json").is_file()
-    assert [path.name for path in (hosts.hosts / ".cli").iterdir()] == [OPENCODE]
+    versions = hosts.hosts / ".cli"
+    assert [path.name for path in versions.iterdir()] == [OPENCODE]
+    [call] = [call for call in hosts.bun_calls() if call["argv"][0] == "add"]
+    assert call["argv"] == ["add", "--exact", f"@opencode/cli@{OPENCODE}", "--ignore-scripts"]
+    assert (call["env"]["HOME"], call["env"]["BUN_INSTALL_CACHE_DIR"]) == (call["cwd"], str(versions / ".bun"))
+    assert "BENCH_PLANTED_SECRET" not in call["env"]
 
 
-def test_a_failed_npm_install_leaves_no_staged_cli(
-    hosts: Machine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    shutil.rmtree(hosts.hosts / ".cli" / OPENCODE)
-    install(hosts, monkeypatch, "sys.exit('npm: planted failure')")
+def test_a_failed_install_of_the_cli_leaves_none_staged(hosts: Machine, caplog: pytest.LogCaptureFixture) -> None:
+    hosts.unstage_cli()
+    hosts.fail_bun()
 
-    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
-    assert "planted failure" in caplog.text
+    assert bench("host", "up", none_arm(hosts)) == cli.Exit.REFUSED
+    assert f"bun add @opencode/cli@{OPENCODE} exited 1" in caplog.text
     assert list((hosts.hosts / ".cli").iterdir()) == []
-    assert holding_the_key(host_store(hosts)) == []
-
-
-def install(machine: Machine, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
-    """Put a fake `npm` first on the maintainer's PATH, running `body` as its whole work."""
-    npm = machine.root / "npm-bin" / "npm"
-    npm.parent.mkdir()
-    npm.write_text(f"#!{sys.executable} -I\nimport shutil, sys\n{body}\n", encoding="utf-8")
-    npm.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{npm.parent}:{os.environ['PATH']}")
+    assert holding_the_key(host_store(hosts, "none-model-large")) == []

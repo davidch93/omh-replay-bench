@@ -372,6 +372,15 @@ class Machine:
         binary = self.hosts / ".cli" / OPENCODE / "node_modules" / "@opencode" / "cli-fake" / "bin" / "opencode"
         write_json(binary.with_name("fake.json"), {"version": OPENCODE} | settings)
 
+    def unstage_cli(self) -> Path:
+        """Take the fake CLI out of where `bench host up` looks for its version, as on a machine that never staged it,
+        and return the package, which the fake `bun` can be planted to install."""
+        staged = self.hosts / ".cli" / OPENCODE
+        package = self.root / "cli-fake"
+        (staged / "node_modules" / "@opencode" / "cli-fake").rename(package)
+        shutil.rmtree(staged)
+        return package
+
     @property
     def field_root(self) -> Path:
         """The config's one field root: where the maintainer's field repos would be checked out."""

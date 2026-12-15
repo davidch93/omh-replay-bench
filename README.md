@@ -61,7 +61,7 @@ An arm runs on a scratch OpenCode host of its own, under the hosts root (by defa
 that stays out of this repo. So the arms you run live beside the runs, in the data root's `arms/`, and the repo holds
 only the example. A host never touches the live OpenCode service, its store or its config:
 
-- it runs the CLI version its arm names, staged from npm once per version, never your own install;
+- it runs the CLI version its arm names, staged with the `bun` on your `PATH` once per version, never your own install;
 - it loads its arm's omh commit from a tree staged once per commit under the hosts root's `.omh/`: archived with
   `git archive` from the local clone your config's `[host] omh_repo` names, so the clone's work tree never reaches
   it, with its locked dependencies installed by `bun install --frozen-lockfile --ignore-scripts`. Every host on a

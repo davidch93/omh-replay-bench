@@ -3,9 +3,9 @@
 A host home holds `config/ data/ state/ cache/ tmp/ bin/ work/` (the host's own XDG homes, `TMPDIR`, `PATH` and the
 runner's checkouts), with `host.json` (its record), `password`, `serve.log`, and under `omh/dist` its copy of a bundle.
 Its processes run with `HOME` at the home and every XDG home inside it, so nothing they write reaches the live
-OpenCode's store, config or service, nor the maintainer's own dotfiles. The CLI is staged from npm once per version
-under the hosts root's `.cli/`, never taken from the maintainer's own install, so an upgrade cannot change a host. An
-omh commit is staged once under its `.omh/`: the commit's tree, archived from the maintainer's clone, with its locked
+OpenCode's store, config or service, nor the maintainer's own dotfiles. The CLI is staged by bun once per version under
+the hosts root's `.cli/`, never taken from the maintainer's own install, so an upgrade cannot change a host. An omh
+commit is staged once under its `.omh/`: the commit's tree, archived from the maintainer's clone, with its locked
 dependencies installed by bun. Every host on the commit loads that one tree, so each builds the same config, and a run
 resumed on another of them rests on the same facts. An arm with no OMH loads no plugin.
 
@@ -27,7 +27,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -51,16 +51,16 @@ RECORD_FILE = "host.json"
 PASSWORD_FILE = "password"
 LOG_FILE = "serve.log"
 CLI_CACHE = ".cli"
-"""Under the hosts root: one staged OpenCode CLI per version. A host's name never starts with a dot."""
+"""Under the hosts root: one staged OpenCode CLI per version, beside bun's package cache, `.bun`. A host's name never
+starts with a dot."""
 OMH_CACHE = ".omh"
 """Under the hosts root: one staged omh tree per commit, named by the commit, beside bun's package cache, `.bun`."""
 DIRECTORIES = ("config", "data", "state", "cache", "tmp", "bin", "work")
 SYSTEM_PATH = ("/usr/bin", "/bin")
 """After the host's own `bin/` on its `PATH`: the base utilities a role's shell reads with."""
 
-NPM_TIMEOUT_S = 600.0
 BUN_TIMEOUT_S = 600.0
-"""A cold install of omh's dependencies; a warm one, from the shared cache, takes seconds."""
+"""A cold install of a CLI or of omh's dependencies; a warm one, from bun's cache, takes seconds."""
 VERSION_TIMEOUT_S = 60.0
 LISTEN_TIMEOUT_S = 60.0
 """From start to the listening line: a cold host takes a few seconds."""
@@ -164,7 +164,7 @@ class Build:
     live_store: Path
     tools: tuple[str, ...]
     search_path: str
-    """The maintainer's `PATH`: where `tools`, `npm` and `bun` are found."""
+    """The maintainer's `PATH`: where `tools` and `bun` are found."""
     env: Mapping[str, str]
 
 
@@ -224,6 +224,7 @@ def up(home: Home, build: Build, *, cli_root: Path, omh_root: Path) -> HostRecor
         )
     row = credential.find(build.live_store, build.integration)
     tools = _resolve_tools(build.tools, build.search_path)
+    bun = _resolve_bun(build.search_path)
     source = _omh_source(build)
     config = config_of(home, build.arm, build.base, omh_root)
     record = HostRecord(
@@ -238,10 +239,10 @@ def up(home: Home, build: Build, *, cli_root: Path, omh_root: Path) -> HostRecor
         (home.path / directory).mkdir(parents=True)
     _write_record(home, record)
     try:
-        _stage_omh(home, source, omh_root, build.search_path)
+        _stage_omh(home, source, omh_root, bun)
         home.config.parent.mkdir(parents=True, exist_ok=True)
         home.config.write_bytes(config)
-        _link(home, _stage_cli(cli_root, build.arm.opencode, build.search_path), tools)
+        _link(home, _stage_cli(cli_root, build.arm.opencode, bun), tools)
         _write_password(home)
         record = _first_boot(home, build, record)
         credential.copy(row, home.store)
@@ -366,8 +367,6 @@ class _OmhSource:
     omh: OmhCommit | HostBundle | None
     path: Path | None = None
     """The omh clone a commit is archived from, or the arm's bundle."""
-    bun: Path | None = None
-    """The `bun` a commit's dependencies are installed with."""
 
 
 def _omh_source(build: Build) -> _OmhSource:
@@ -377,15 +376,13 @@ def _omh_source(build: Build) -> _OmhSource:
         case OmhCommit(commit=commit) as omh:
             if build.omh_repo is None:
                 raise HostError("an arm on an omh commit needs the config's [host] omh_repo: a local clone of omh")
-            if (bun := shutil.which("bun", path=build.search_path)) is None:
-                raise HostError("bun is not on your PATH: a host on an omh commit installs its dependencies with it")
             try:
                 held = git.has_commit(build.omh_repo, commit)
             except git.NotARepository as error:
                 raise HostError(f"[host] omh_repo: {error}") from error
             if not held:
                 raise HostError(f"the omh clone at {build.omh_repo} holds no commit {commit}: fetch it there first")
-            return _OmhSource(omh=omh, path=build.omh_repo, bun=Path(bun))
+            return _OmhSource(omh=omh, path=build.omh_repo)
         case OmhBundle(dist=dist):
             source = Path(dist)
             if not (source / "index.js").is_file():
@@ -393,10 +390,10 @@ def _omh_source(build: Build) -> _OmhSource:
             return _OmhSource(omh=HostBundle(source=str(source), tree_hash=tree_hash(source)), path=source)
 
 
-def _stage_omh(home: Home, source: _OmhSource, omh_root: Path, search_path: str) -> None:
+def _stage_omh(home: Home, source: _OmhSource, omh_root: Path, bun: Path) -> None:
     match source:
-        case _OmhSource(omh=OmhCommit(commit=commit), path=Path() as repo, bun=Path() as bun):
-            _stage_commit(omh_root, repo, commit, bun, search_path)
+        case _OmhSource(omh=OmhCommit(commit=commit), path=Path() as repo):
+            _stage_commit(omh_root, repo, commit, bun)
         case _OmhSource(omh=HostBundle(tree_hash=staged), path=Path() as dist):
             home.bundle.parent.mkdir()
             shutil.copytree(dist, home.bundle, symlinks=True)
@@ -406,7 +403,7 @@ def _stage_omh(home: Home, source: _OmhSource, omh_root: Path, search_path: str)
             pass
 
 
-def _stage_commit(omh_root: Path, repo: Path, commit: str, bun: Path, search_path: str) -> None:
+def _stage_commit(omh_root: Path, repo: Path, commit: str, bun: Path) -> None:
     """The tree of `commit`, archived from `repo` into `omh_root` the first time a host asks for it, then its locked
     dependencies installed by bun with lifecycle scripts off. The tree is the commit's, whatever the clone's work tree
     holds; it moves into place whole, and bun links only within it."""
@@ -425,15 +422,7 @@ def _stage_commit(omh_root: Path, repo: Path, commit: str, bun: Path, search_pat
             tar.extractall(staging, filter="data")
         if not (staging / rules.OMH_PLUGIN / "package.json").is_file():
             raise HostError(f"omh commit {commit[:12]} holds no {rules.OMH_PLUGIN}/package.json: not one of omh v0")
-        done = proc.run(
-            [str(bun), "install", "--frozen-lockfile", "--ignore-scripts"],
-            timeout_s=BUN_TIMEOUT_S,
-            cwd=staging,
-            # Its own HOME and a cache of its own: no maintainer npmrc or bunfig, nor any token of theirs, reaches it.
-            env={"PATH": search_path, "HOME": str(staging), "BUN_INSTALL_CACHE_DIR": str(omh_root / ".bun")},
-        )
-        if done.returncode != 0:
-            raise HostError(f"bun install in omh commit {commit[:12]} exited {done.returncode}: {_tail(done.stderr)}")
+        _bun(bun, ["install", "--frozen-lockfile"], cwd=staging, step=f"bun install in omh commit {commit[:12]}")
         _place(staging, staged)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -453,40 +442,44 @@ def _place(staging: Path, staged: Path) -> None:
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _stage_cli(cli_root: Path, version: str, search_path: str) -> Path:
-    """The CLI binary for `version`, installed from npm into `cli_root` the first time a host asks for it."""
+def _stage_cli(cli_root: Path, version: str, bun: Path) -> Path:
+    """The CLI binary for `version`, installed by bun into `cli_root` the first time a host asks for it."""
     staged = cli_root / version
+    package = f"@opencode/cli@{version}"
     if not staged.is_dir():
         cli_root.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=f".{version}.", dir=cli_root))
         try:
             (staging / "package.json").write_text('{"private": true}\n', encoding="utf-8")
-            done = proc.run(
-                [
-                    "npm",
-                    "install",
-                    "--no-package-lock",
-                    "--ignore-scripts",
-                    "--save-exact",
-                    "--no-audit",
-                    "--no-fund",
-                    f"@opencode/cli@{version}",
-                ],
-                timeout_s=NPM_TIMEOUT_S,
-                cwd=staging,
-                # Its own HOME and cache: no maintainer npmrc, and none of its tokens, reaches the install.
-                env={"PATH": search_path, "HOME": str(staging), "npm_config_cache": str(cli_root / ".npm")},
-            )
-            if done.returncode != 0:
-                raise HostError(f"npm install @opencode/cli@{version} exited {done.returncode}: {_tail(done.stderr)}")
+            _bun(bun, ["add", "--exact", package], cwd=staging, step=f"bun add {package}")
             _place(staging, staged)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
     binaries = sorted(staged.glob("node_modules/@opencode/cli-*/bin/opencode"))
     if len(binaries) != 1:
-        raise HostError(f"{staged}: {len(binaries)} platform binaries of @opencode/cli@{version}, not one")
+        raise HostError(f"{staged}: {len(binaries)} platform binaries of {package}, not one")
     return binaries[0]
+
+
+def _bun(bun: Path, command: Sequence[str], *, cwd: Path, step: str) -> None:
+    """Run an installing `command` of bun's in the staging directory `cwd`, with lifecycle scripts off; `step` names it
+    in a refusal. It runs on a HOME of its own and the cache beside `cwd`: no maintainer npmrc or bunfig, nor any token
+    of theirs, reaches it."""
+    done = proc.run(
+        [str(bun), *command, "--ignore-scripts"],
+        timeout_s=BUN_TIMEOUT_S,
+        cwd=cwd,
+        env={"HOME": str(cwd), "BUN_INSTALL_CACHE_DIR": str(cwd.parent / ".bun")},
+    )
+    if done.returncode != 0:
+        raise HostError(f"{step} exited {done.returncode}: {_tail(done.stderr)}")
+
+
+def _resolve_bun(search_path: str) -> Path:
+    if (bun := shutil.which("bun", path=search_path)) is None:
+        raise HostError("bun is not on your PATH: a host's CLI and an omh commit's dependencies are installed with it")
+    return Path(bun)
 
 
 def _resolve_tools(tools: tuple[str, ...], search_path: str) -> dict[str, Path]:
