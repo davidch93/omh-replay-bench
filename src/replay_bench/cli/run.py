@@ -166,7 +166,8 @@ def _prepare_run(loaded: config.Config, args: argparse.Namespace) -> _Prepared:
     )
     if existing is not None:
         _check_resume(existing, facts, agent.steps)
-    price, booked_zero = _price(loaded, agent)
+    model = _model(agent)
+    price, booked_zero = _price(loaded, model)
     kept = {} if existing is None or args.force else _kept(loaded, existing, selection)
     earlier = (
         () if existing is None else (*(found for key, found in existing.findings.items() if key not in kept), *attempts)
@@ -189,6 +190,7 @@ def _prepare_run(loaded: config.Config, args: argparse.Namespace) -> _Prepared:
         arm=arm,
         role=briefs.role,
         agent=agent.id,
+        model=model,
         items=items,
         home=home,
         record=record,
@@ -362,19 +364,28 @@ def _served_agent(
     return agent, served.opencode
 
 
-def _price(loaded: config.Config, agent: ServedAgent) -> tuple[Price, str | None]:
-    """The list price of the model the agent is served with, and its provider where that books every call at $0.
+def _model(agent: ServedAgent) -> str:
+    """The model the agent is served with.
 
     Raises:
-        UsageError: the agent is served no model, or the config names no price for it: a run's budget is reckoned in
-            list prices, so a run with none would have no budget.
+        UsageError: it is served none, so the run has none to name, nor a price to budget in.
     """
     if agent.model is None:
         raise UsageError(f"the host serves agent {agent.id} no model, so the run has no price to budget in")
-    priced_as = run_rules.priced_as(agent.model)
+    return agent.model
+
+
+def _price(loaded: config.Config, model: str) -> tuple[Price, str | None]:
+    """The list price of `model`, and its provider where that books every call at $0.
+
+    Raises:
+        UsageError: the config names no price for it: a run's budget is reckoned in list prices, so a run with none
+            would have no budget.
+    """
+    priced_as = run_rules.priced_as(model)
     if (price := loaded.prices.get(priced_as)) is None:
         raise UsageError(f"the config names no list price for {priced_as}: add it under [prices]")
-    provider = run_rules.provider_of(agent.model)
+    provider = run_rules.provider_of(model)
     return price, provider if provider in loaded.booked_zero else None
 
 

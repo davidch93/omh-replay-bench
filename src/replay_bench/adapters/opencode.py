@@ -20,6 +20,7 @@ def run(
     url: str,
     password: str,
     agent: str,
+    model: str,
     title: str,
     brief: str,
     cwd: Path,
@@ -31,6 +32,10 @@ def run(
     """Run `brief` as agent `agent` on the server at `url`, in the session titled `title`, with `cwd` as the session's
     directory, and hand each line it prints to `on_line`. `env` is the host's environment.
 
+    `model` is the one the agent is served with, as a pin spells it. It is named though the agent pins it: a server that
+    does not list an agent's model runs the agent on another, its default or one it offers for free, and exits 0. One
+    that does not list a model the command names fails the run.
+
     Raises:
         proc.ProcError: the CLI cannot be started.
     """
@@ -41,6 +46,8 @@ def run(
         url,
         "--agent",
         agent,
+        "--model",
+        model,
         "--format",
         "json",
         "--title",

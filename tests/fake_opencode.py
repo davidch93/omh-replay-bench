@@ -8,6 +8,8 @@ answers `run`, as `bench run` calls it, with the events `--format json` streams.
 
 `fake.json` beside the real file sets its version, and may plant a host that differs, read again on every request:
 - `model`: the model the role's agent, the reviewer, is served with, whatever the config pins;
+- `unlisted`: true is a host that does not list the pinned model: a `run` that names it fails, and one that names only
+  its agent replies all the same, from whichever model the host falls back on;
 - `system`: each role's agent's system prompt;
 - `omh`: `missing` serves no OMH, `failed` serves it failed;
 - `stray`: true serves a plugin the config does not list, as a host that also loads one from elsewhere would;
@@ -87,15 +89,16 @@ DEFAULT_RUN: dict[str, Any] = {"steps": [{"cost": 0, "tokens": {"input": 1000, "
 
 
 def run(argv: list[str], settings: dict[str, Any]) -> int:
-    """`run --server <url> --agent <agent> --format json --title <run>/<key> --auto <brief>`, streaming events for
-    item `<key>` as `runs.<key>` in `fake.json` plants them, by default one step and a reply with one finding:
+    """`run --server <url> --agent <agent> --model <model> --format json --title <run>/<key> --auto <brief>`, streaming
+    events for item `<key>` as `runs.<key>` in `fake.json` plants them, by default one step and a reply with one
+    finding:
     - `gh`: arguments the role runs `gh` with, in its directory, its output streamed as a shell call's;
     - `tool`: a tool call's input, streamed before the steps;
     - `steps`: each step's `cost` and `tokens`;
     - `sleep`: seconds to sleep after the first step, once `fake-run-<key>.started` is written;
     - `reply`: the reply's text; `error`: an error streamed in its place, then exit 1;
     - `exit`: the exit code."""
-    flags = dict(zip(argv[0:10:2], argv[1:10:2], strict=False))
+    flags = dict(zip(argv[0::2], argv[1::2], strict=False))
     title, state = flags["--title"], Path(os.environ["XDG_STATE_HOME"])
     key = title.rsplit("/", 1)[1]
     call = {"argv": argv, "cwd": str(Path.cwd()), "password": bool(os.environ.get("OPENCODE_PASSWORD"))}
@@ -107,6 +110,9 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
     def emit(kind: str, **fields: Any) -> None:
         print(json.dumps({"type": kind, "timestamp": 0, "sessionID": session, **fields}), flush=True)
 
+    if settings.get("unlisted") and "--model" in flags:
+        emit("error", error={"type": "provider.no-route", "message": f"Model unavailable: {flags['--model']}"})
+        return 1
     emit("step_start", part={})
     if "gh" in plan:
         done = subprocess.run(["gh", *plan["gh"]], capture_output=True, text=True, check=False)

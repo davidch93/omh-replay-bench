@@ -135,6 +135,8 @@ uv run bench run <data>/arms/v0.toml gpt-2                             # the res
   any temp directory (`/tmp`, `/var/tmp` or macOS's per-user `/var/folders/…/T`, each also under `/private`), which
   the rewrite leaves only when the run's `TMPDIR` is not the field host's: run it under that one. Any other path, such
   as a scratch directory, is sent as written.
+- **The model** is named on every item's command, as well as pinned on its agent. OpenCode runs an agent whose own model
+  it doesn't list on another one, and exits 0. An item whose model the host doesn't list ends `infra` instead.
 - **Each item ends in one outcome:** `ok` or `unparsed` (scored), or `contaminated`, `timeout`, `infra`, `aborted` or
   `not-run`. Running the run again runs only the items that did not end scored, `--force` all of them. It refuses
   (exit 3) when the host no longer serves what the run began on, or when this tool would now brief an item the run

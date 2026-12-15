@@ -19,7 +19,7 @@ from replay_bench import cli, config
 from replay_bench.adapters import proc
 from replay_bench.roles import reviewer
 
-from support import PLANTED_KEY, Kit, Machine, bench, fakes, git, seed_set
+from support import PIN, PLANTED_KEY, Kit, Machine, bench, fakes, git, seed_set
 
 KEYS = ("widgets-1", "widgets-2")
 GONE_WITHIN_S = 10.0
@@ -133,8 +133,8 @@ def test_each_item_runs_its_role_in_a_fresh_checkout_of_its_reviewed_head(up: Ma
     url = json.loads((up.home() / "host.json").read_text(encoding="utf-8"))["server"]["url"]
     brief = (up.root / "data" / "runs" / "r1" / "widgets-1.prompt.md").read_text(encoding="utf-8")
     assert (call["cwd"], call["password"]) == (str(checkout), True)
-    flags = ["--server", url, "--agent", "reviewer", "--format", "json", "--title", "r1/widgets-1", "--auto"]
-    assert call["argv"] == [*flags, brief]
+    flags = ["--server", url, "--agent", "reviewer", "--model", PIN, "--format", "json", "--title", "r1/widgets-1"]
+    assert call["argv"] == [*flags, "--auto", brief]
     assert f"repository at `{checkout}`" in brief
     assert git("-C", str(checkout), "rev-parse", "HEAD") == kit.repo.head
     assert git("-C", str(checkout), "rev-parse", "--abbrev-ref", "HEAD") == "fix/trailing-lines"
@@ -248,6 +248,16 @@ def test_a_host_that_serves_another_model_than_the_arm_pins_is_refused_and_start
     assert run(up) == cli.Exit.REFUSED
     assert calls(up) == []
     assert "model-differs" in capsys.readouterr().out
+
+
+def test_an_item_whose_pinned_model_the_host_does_not_list_ends_infra_and_never_on_another_models_reply(
+    up: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    up.fake(unlisted=True)
+
+    assert run(up) == cli.Exit.FOUND
+    assert outcomes(up) == {"widgets-1": "infra", "widgets-2": "infra"}
+    assert f"Model unavailable: {PIN}" in capsys.readouterr().out
 
 
 def test_resuming_on_a_host_whose_served_prompt_changed_is_refused_and_starts_nothing(
