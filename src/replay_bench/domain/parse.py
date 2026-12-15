@@ -538,6 +538,12 @@ def parse_served(opencode: str, plugins: object, agents: object, where: PurePath
     )
 
 
+def parse_listed_models(value: object, where: PurePath) -> tuple[str, ...]:
+    """The models a host lists, each as `provider/model`, from the body of its `GET /api/model`. Raises
+    `FormatError`."""
+    return _Object.of(value, where, "models").objects("data", _served_model)
+
+
 def parse_event(value: object, where: PurePath) -> Event:
     """One decoded line of `opencode run --format json`. A projection, as the host's own reads are: a `step_finish`'s
     cost and tokens, a `text`'s text, a `tool_use`'s input, where it reads, output and error, an `error`'s message, and

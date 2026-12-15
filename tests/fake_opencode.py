@@ -2,9 +2,9 @@
 
 It answers `--version`, and `serve --hostname 127.0.0.1 --port 0` as OpenCode 2.5.1 does in the ways `bench host`
 relies on: it creates the store with its `credential` table, writes the listening line, takes basic auth against
-`OPENCODE_PASSWORD`, serves `/api/plugin` and `/api/agent` for the directory a request names, from what the host's
-config asks for (its plugins under 2.5's `plugins` key), and answers `POST /api/session/<id>/interrupt`. It also
-answers `run`, as `bench run` calls it, with the events `--format json` streams.
+`OPENCODE_PASSWORD`, serves `/api/plugin`, `/api/agent` and `/api/model` for the directory a request names, from what
+the host's config asks for (its plugins under 2.5's `plugins` key), and answers `POST /api/session/<id>/interrupt`. It
+also answers `run`, as `bench run` calls it, with the events `--format json` streams.
 
 `fake.json` beside the real file sets its version, and may plant a host that differs, read again on every request:
 - `model`: the model the role's agent, the reviewer, is served with, whatever the config pins;
@@ -13,7 +13,8 @@ answers `run`, as `bench run` calls it, with the events `--format json` streams.
 - `system`: each role's agent's system prompt;
 - `omh`: `missing` serves no OMH, `failed` serves it failed;
 - `stray`: true serves a plugin the config does not list, as a host that also loads one from elsewhere would;
-- `lazy`: how many first requests answer with empty lists, as a host that has not loaded the directory yet does;
+- `lazy`: how many first requests of each route answer with an empty list, as a host that has not loaded the directory
+  yet does, and one whose providers have not listed their models;
 - `fail_boot`: the boot, counting from 1, that exits before it listens;
 - `credential_table`: false makes a store with no `credential` table, as a CLI that keeps its credentials elsewhere;
 - `runs`: by item key, how its `run` goes (see `run`).
@@ -74,7 +75,7 @@ def serve(settings: dict[str, Any]) -> int:
             connection.execute(CREDENTIAL_TABLE)
         connection.commit()
     config = json.loads((Path(os.environ["XDG_CONFIG_HOME"]) / "opencode" / "opencode.jsonc").read_text("utf-8"))
-    handler = _handler(config, settings, os.environ.get("OPENCODE_PASSWORD", ""), state / "fake-requests")
+    handler = _handler(config, os.environ.get("OPENCODE_PASSWORD", ""), state)
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     signal.signal(signal.SIGTERM, _exit)
     print(f"server listening on http://127.0.0.1:{server.server_address[1]}", flush=True)
@@ -138,7 +139,7 @@ def _exit(_signum: int, _frame: object) -> None:
     raise SystemExit(0)
 
 
-def _handler(config: dict[str, Any], settings: dict[str, Any], password: str, counter: Path) -> type:
+def _handler(config: dict[str, Any], password: str, state: Path) -> type:
     expected = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -148,7 +149,7 @@ def _handler(config: dict[str, Any], settings: dict[str, Any], password: str, co
             parts = self.path.split("/")
             if parts[:3] != ["", "api", "session"] or parts[4:] != ["interrupt"]:
                 return self._send(404, {})
-            with (counter.parent / "fake-interrupts").open("a", encoding="utf-8") as interrupts:
+            with (state / "fake-interrupts").open("a", encoding="utf-8") as interrupts:
                 interrupts.write(parts[3] + "\n")
             return self._send(200, {"interrupted": True})
 
@@ -159,12 +160,13 @@ def _handler(config: dict[str, Any], settings: dict[str, Any], password: str, co
             directory = self.headers.get("x-opencode-directory")
             if not directory:
                 return self._send(400, {"message": "no directory"})
+            routes = {"/api/plugin": _plugins, "/api/agent": _agents, "/api/model": _models}
+            if self.path not in routes:
+                return self._send(404, {})
+            counter = state / f"fake-requests-{self.path.rsplit('/', 1)[1]}"
             served = int(counter.read_text()) + 1 if counter.exists() else 1
             counter.write_text(str(served))
             loaded = served > settings.get("lazy", 0)
-            routes = {"/api/plugin": _plugins, "/api/agent": _agents}
-            if self.path not in routes:
-                return self._send(404, {})
             data = routes[self.path](config, settings) if loaded else []
             return self._send(200, {"location": {"directory": directory}, "data": data})
 
@@ -203,6 +205,13 @@ def _plugins(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str,
         else:
             served.append(omh | {"state": {"status": "active"}})
     return served
+
+
+def _models(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, Any]]:
+    """The base's default model and, unless `unlisted`, each the config pins an agent on."""
+    pinned = [] if settings.get("unlisted") else [agent.get("model") for agent in config.get("agents", {}).values()]
+    named = [model.partition("#")[0].split("/", 1) for model in (config.get("model"), *pinned) if model]
+    return [{"providerID": provider, "id": model, "enabled": True} for provider, model in named]
 
 
 def _agents(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, Any]]:

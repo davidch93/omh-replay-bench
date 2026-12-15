@@ -2,6 +2,7 @@
 it differs, and goes down leaving no byte of that row's key in any of its store's files. Run against the fake CLI in
 `tests/fake_opencode.py`, on a machine of the test's own (`conftest.machine`)."""
 
+import base64
 import contextlib
 import json
 import os
@@ -11,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -51,6 +53,17 @@ def host_store(machine: Machine, name: str = "example") -> Path:
 
 def holding_the_key(store: Path, key: str = PLANTED_KEY) -> list[str]:
     return [name for name, content in store_files(store).items() if key.encode() in content]
+
+
+def listed_models(machine: Machine, name: str = "example") -> list[str]:
+    """The models the host's server lists now, asked once."""
+    home = machine.home(name)
+    url = json.loads((home / "host.json").read_text(encoding="utf-8"))["server"]["url"]
+    sign_in = base64.b64encode(f"opencode:{(home / 'password').read_text(encoding='utf-8').strip()}".encode()).decode()
+    headers = {"Authorization": f"Basic {sign_in}", "x-opencode-directory": str(home / "work")}
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(urllib.request.Request(f"{url}/api/model", headers=headers), timeout=10) as answer:
+        return [f"{model['providerID']}/{model['id']}" for model in json.load(answer)["data"]]
 
 
 def none_arm(machine: Machine) -> Path:
@@ -420,6 +433,26 @@ def test_check_against_an_arm_that_differs_only_in_its_name_and_limits_passes(ho
     pilot.write_text(arm.replace('name = "example"', 'name = "pilot"').replace("budget_usd = 1", "budget_usd = 2"))
 
     assert bench("host", "check", "example", "--arm", pilot) == cli.Exit.OK
+
+
+def test_up_waits_for_a_server_that_answers_before_it_lists_the_pinned_model(hosts: Machine) -> None:
+    hosts.fake(lazy=4)
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    assert "example-gateway/model-large" in listed_models(hosts)
+
+
+def test_up_refuses_a_pin_its_host_never_lists_naming_the_models_it_does(
+    hosts: Machine, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(host_adapter, "LOAD_TIMEOUT_S", 0.5)
+    hosts.fake(unlisted=True)
+
+    assert bench("host", "up", hosts.arm) == cli.Exit.REFUSED
+    assert "does not list example-gateway/model-large, which the arm pins" in caplog.text
+    assert "it lists example-gateway/model-small" in caplog.text
+    assert servers(hosts.root) == []
+    assert holding_the_key(host_store(hosts)) == []
 
 
 def test_check_waits_for_a_host_that_loads_its_plugins_on_first_request(hosts: Machine) -> None:
