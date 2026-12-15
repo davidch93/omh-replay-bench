@@ -22,7 +22,7 @@ from replay_bench.domain.model import (
 )
 
 SIDES = "XYZABCDEFGHIJKLMNOPQRSTUVW"
-"""The side names in the order they are dealt: X and Y first, as the old kits named a pair."""
+"""The side names in the order they are dealt: X, Y and Z, then A to W."""
 REDACTED = "<redacted>"
 """What a name that would tell a run apart reads as."""
 REPO = "<repo>"

@@ -124,7 +124,7 @@ MODEL_PIN = re.compile(r"[^/\s]+/\S+")
 
 COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 """A full commit id in lowercase hex, matched whole: a short one could come to name two commits."""
-COMMIT_SHAPE = "a full commit id: all of its 40 hex digits"
+COMMIT_SHAPE = "a full commit id in lowercase hex: all 40 of its digits"
 
 PLUGIN_KEYS = ("plugin", "plugins")
 """The config keys a host's plugins are listed under: OpenCode 2.4's, and 2.5's, which `host_config` writes."""

@@ -285,7 +285,7 @@ def test_an_arm_with_no_omh_table_runs_opencode_alone(tmp_path: Path) -> None:
         ((f'commit = "{COMMIT}"', 'release = "4.9.0"'), "omh.release: unknown key"),
         ((f'commit = "{COMMIT}"', 'commit = "0123456"'), "omh.commit: '0123456' is not a full commit id"),
         ((f'commit = "{COMMIT}"', 'commit = "main"'), "omh.commit: 'main' is not a full commit id"),
-        ((f'commit = "{COMMIT}"', f'commit = "{COMMIT.upper()}"'), "is not a full commit id"),
+        ((f'commit = "{COMMIT}"', f'commit = "{COMMIT.upper()}"'), "is not a full commit id in lowercase hex"),
         (("budget_usd = 40", ""), "limits.budget_usd: is required"),
         (("budget_usd = 40", "budget_usd = 0"), "limits.budget_usd: must be above 0"),
         (("budget_usd = 40", "budget_usd = 40\njobs = 0"), "limits.jobs: must be 1 or more"),

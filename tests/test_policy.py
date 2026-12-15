@@ -1,5 +1,5 @@
-"""`domain.policy`: the bucket each labelled defect falls in, in the order the module states. The two kits' scorers
-are this order under two policies: every fixer source counted, or only the maintainer's."""
+"""`domain.policy`: the bucket each labelled defect falls in, in the order the module states, under two policies:
+every fixer source counted, or only the maintainer's."""
 
 import dataclasses
 from typing import Any

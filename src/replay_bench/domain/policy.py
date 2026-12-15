@@ -8,8 +8,7 @@ Every defect falls in exactly one bucket, decided in this order:
 4. `strict` when the labeller found it unambiguous, else `lenient-only`.
 
 A strict score counts the `STRICT` buckets and a lenient one the `LENIENT` buckets; a report prints both while they
-differ. Both old kits' rules are this order: the first set's policy counts every fixer source, the second's only the
-maintainer.
+differ.
 """
 
 from typing import Literal, get_args
