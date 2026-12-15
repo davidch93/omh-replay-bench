@@ -46,7 +46,7 @@ def refusing_claude(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(autouse=True)
 def no_real_claude(refusing_claude: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The real Claude Code would run a model on the maintainer's login, so a `claude` that refuses comes first on
-    every test's `PATH`. A test that grades puts its fake before it."""
+    every test's `PATH`. A test that grades, or runs a host on the Claude subscription, puts its fake before it."""
     monkeypatch.setenv("PATH", f"{refusing_claude}{os.pathsep}{os.environ.get('PATH', os.defpath)}")
 
 

@@ -1,4 +1,4 @@
-"""A stand-in for Claude Code's CLI, installed first on `PATH` as `claude` by `tests/test_match.py`.
+"""A stand-in for Claude Code's CLI, installed first on `PATH` as `claude` by `support.install_claude`.
 
 It answers `--version`, and `-p` as `bench match grade` calls it: it reads the bundle from stdin, after the line
 `The bundle:`, grades every side, and prints one result line as `--output-format json` does. On a side with findings
