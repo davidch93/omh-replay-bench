@@ -308,7 +308,7 @@ class SetPlan:
     description: str
     policy: Policy
     calls: Calls
-    copies: tuple[Copy, ...] = ()
+    copies: tuple[Copy, ...]
     documents: Mapping[str, Mapping[str, object]] = MappingProxyType({})
     """The JSON files the importer made rather than copied, each by its path in the set."""
 
