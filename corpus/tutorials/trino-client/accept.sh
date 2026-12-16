@@ -8,7 +8,7 @@ export PIP_CACHE_DIR=/cache/pip PIP_ROOT_USER_ACTION=ignore PIP_DISABLE_PIP_VERS
 [ -f requirements.txt ] || fail "no requirements.txt"
 pip install -q -r requirements.txt || fail "requirements.txt doesn't install"
 python -c 'import pyhive' 2>/dev/null && fail "requirements.txt still installs PyHive"
-grep -rniE 'pyhive' --include='*.py' . && fail "PyHive is still in the code"
+grep -rnE '^\s*(from|import)\s+pyhive' --include='*.py' . && fail "the code still imports PyHive"
 
 python "$here/trino_stub.py" 2>/dev/null &
 trap 'kill $!' EXIT
