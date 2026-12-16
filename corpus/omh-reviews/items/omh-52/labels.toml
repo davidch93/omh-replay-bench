@@ -4,7 +4,7 @@ labeler = "an agent, from the PR's reviews and the commits that fixed them"
 [[commits]]
 oid = "6383c1f96fc7937dbf3c9963f32135279a77f4cd"
 source = "maintainer"
-kind = "cleanup"
+kind = "defect-fix"
 note = "refactor(runtime): a feature raises only shipped and budget"
 
 [[commits]]
@@ -88,3 +88,16 @@ fixed_by = ["6383c1f96fc7"]
 evidence = "The fix lets a feature raise only `shipped` and `budget`."
 ambiguous = true
 ambiguity = "The ask names this signature, and no feature raises the others."
+
+[[defects]]
+id = "D5"
+statement = "When a prompt starts the next quest, the quest's `start` row is written last, after the old quest's pins are cleared. A host that fails to clear a pin stops it there: the new quest is saved, and the trace never says that it started."
+where = ["packages/core/src/runtime/runner.ts:328", "packages/core/src/runtime/runner.ts:330", "packages/core/src/runtime/runner.ts:341"]
+class = "behaviour"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["244a4b671d6f"]
+evidence = "Run at the reviewed head with clearPinned rejecting: the state was quest 2 at `build`, and the trace held only quest 1's `start` and `done`. The fix writes the row before it clears the pins."
+ambiguous = false
+ambiguity = ""

@@ -120,3 +120,16 @@ fixed_by = ["093d7a387eae"]
 evidence = "The fix resets the rounds at the user's prompt."
 ambiguous = true
 ambiguity = "The ask gives fresh rounds only through the escalation question."
+
+[[defects]]
+id = "D7"
+statement = "The test state that says it sets every field leaves out the two this PR adds, `joinedTree` and `stepsLeft`. So no test fails when a new quest keeps the last quest's join, which would skip its first stop on that tree as already judged."
+where = ["packages/core/src/graph/quest.test.ts:28"]
+class = "missing-test"
+severity = "low"
+detectable_from = "tree"
+origin = "introduced"
+fixed_by = ["ff7992902d5f"]
+evidence = "Run at the reviewed head: with newQuest changed to carry both fields over, all 537 tests of the package still pass. The diff leaves the state's file as it was."
+ambiguous = false
+ambiguity = ""

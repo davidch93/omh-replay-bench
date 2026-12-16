@@ -126,3 +126,16 @@ fixed_by = ["d7dc4c0934e7"]
 evidence = "It follows from how the runner, which the diff leaves as it was, drops the held prompt when a quest leaves `ready`."
 ambiguous = false
 ambiguity = ""
+
+[[defects]]
+id = "D7"
+statement = "splitCommands misreads a comment that comes right after a `;` or ends in a backslash, and a `$'…'` that holds an escaped quote. The text after it is then read as quoted or as more of the comment, so the guard misses a push there and it runs unjudged."
+where = ["packages/core/src/gate/commands.ts:51", "packages/core/src/gate/commands.ts:22", "packages/core/src/gate/commands.ts:56"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["eeb5fa7af978"]
+evidence = "Run at the reviewed head: shipIn found no push after `ls;# don't` or `ls # see C:\\` on the line before, nor in `echo $'don\\'t' && git push`."
+ambiguous = false
+ambiguity = ""

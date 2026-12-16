@@ -4,7 +4,7 @@ labeler = "an agent, from the PR's reviews and the commits that fixed them"
 [[commits]]
 oid = "cf19dacd472b2aa5d7b2ad269cff1f45671e7b04"
 source = "maintainer"
-kind = "cleanup"
+kind = "defect-fix"
 note = "perf(host): read a session's parent once, and each tool call once"
 
 [[commits]]
@@ -164,3 +164,42 @@ fixed_by = ["1119fa1333d6"]
 evidence = "The fix drops the option. Finding it takes knowing how an old git treats it."
 ambiguous = false
 ambiguity = ""
+
+[[defects]]
+id = "D9"
+statement = "onToolAfter reads the session again to say where a call ran. When the session moves while the call runs, it names the directory the session moved to, not the one the command ran in, so the two tool hooks disagree on one call."
+where = ["packages/opencode2/src/hooks.ts:184", "packages/opencode2/src/hooks.ts:100"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["cf19dacd472b"]
+evidence = "Run at the reviewed head with the session moved during the call: onToolBefore saw /repo and onToolAfter /other. The ask wants a call's `cwd` as it is at the time of the call."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D10"
+statement = "The header of sessions.ts says that only a session's parent is kept. Whether a session runs in this location is kept too, for up to 4,096 sessions."
+where = ["packages/opencode2/src/sessions.ts:2", "packages/opencode2/src/sessions.ts:53"]
+class = "false-claim"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["1119fa1333d6"]
+evidence = "createSessions keeps `owners` beside `parents`. The fix corrects the comment."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D11"
+statement = "The tool hooks, the context hook and each permission check of an agent OMH names ask the host for the session again every time, on paths the agent waits on, though a session's parent never changes."
+where = ["packages/opencode2/src/hooks.ts:100", "packages/opencode2/src/hooks.ts:216", "packages/opencode2/src/host.ts:48"]
+class = "design-premise"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["cf19dacd472b"]
+evidence = "Run at the reviewed head: onToolBefore, onToolAfter and onContext each made one session.get, on a second call as on the first. The fix keeps the parent and the call."
+ambiguous = true
+ambiguity = "The ask sets no limit on host calls, and has the prompt and idle hooks read the session fresh."
