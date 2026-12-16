@@ -133,11 +133,14 @@ SEED_GRADES = Applied(matchers=("seed-1", "seed-2"), applied=SEEDED, settled=0, 
 
 @dataclass(frozen=True, slots=True)
 class Repo:
-    """A bare clone holding two commits, `base` and its child `head`."""
+    """A bare clone whose one branch holds four commits, each the child of the one before: the two an item names,
+    `base` and `head`, then the maintainer's `fix` and OMH QA's, `qa_fix`."""
 
     path: Path
     base: str
     head: str
+    fix: str
+    qa_fix: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,15 +154,23 @@ class Kit:
     calls: dict[tuple[str, str], Call] = field(default_factory=dict)
     """The maintainer's calls on ambiguous defects, by item key and defect id."""
 
+    def labels(self) -> dict[str, Any]:
+        """The `labels.json` fixture, its one fix the clone's `fix`."""
+        labels = self.document("labels.json")
+        labels["commits"][0]["oid"] = self.repo.fix
+        for defect in labels["defects"]:
+            defect["fixed_by"] = [self.repo.fix[:12]]
+        return labels
+
     def defect(self, defect_id: str, **changes: object) -> dict[str, Any]:
         """A labelled defect: by default unambiguous, introduced, and fixed by the maintainer, so strict."""
-        return self.document("labels.json")["defects"][0] | {"id": defect_id} | changes
+        return self.labels()["defects"][0] | {"id": defect_id} | changes
 
     def item(self, key: str, defects: list[dict[str, Any]], calls: Mapping[str, str] | None = None) -> None:
         """Item `key`, labelled with `defects`, and the maintainer's `calls` on them by defect id."""
         item = self.document("item.first-set.json") | {"key": key, "pre_review_head": self.repo.head}
         item["fetch"]["base"] = self.repo.base
-        write_item(self.path / "items" / key, item, self.document("labels.json") | {"key": key, "defects": defects})
+        write_item(self.path / "items" / key, item, self.labels() | {"key": key, "defects": defects})
         for defect_id, call in (calls or {}).items():
             self.calls[key, defect_id] = next(option for option in CALLS if option == call)
 
@@ -189,9 +200,6 @@ def write_item(directory: Path, item: dict[str, Any], labels: dict[str, Any]) ->
     """An item directory as a set lays one out."""
     write_json(directory / "item.json", item)
     write_json(directory / "labels.json", labels)
-    (directory / "pre-review.diff").write_text("diff --git a/a.txt b/a.txt\n", encoding="utf-8")
-    (directory / "fixes").mkdir()
-    (directory / "fixes" / "dddddddddddd.patch").write_text("From dddd\n", encoding="utf-8")
 
 
 def write_run(directory: Path, key: str, findings: dict[str, Any], match: dict[str, Any] | None) -> None:

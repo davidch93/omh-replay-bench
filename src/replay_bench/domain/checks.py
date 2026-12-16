@@ -7,6 +7,7 @@ matcher asked to regrade just the items named. A value outside its closed set ne
 it.
 """
 
+import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -28,6 +29,9 @@ from replay_bench.domain.model import (
 )
 from replay_bench.domain.policy import fixer
 
+OID = re.compile(r"\b[0-9a-f]{7,64}\b")
+"""A commit id in prose, full or abbreviated as git abbreviates one."""
+
 type Rule = Literal[
     "side-missing",
     "side-unknown",
@@ -44,6 +48,8 @@ type Rule = Literal[
     "unreadable",
     "key-mismatch",
     "fixer-unknown",
+    "fix-in-ask",
+    "fix-in-head",
     "call-unknown",
     "repo-missing",
     "commit-missing",
@@ -263,13 +269,21 @@ def check_match(
 
 
 def check_item(key: str, item: Item, labels: LabelSet) -> list[Problem]:
-    """Every problem with the item in directory `key`: a file naming another key, and a defect whose fixer source the
-    policy cannot know. Its `fixed_by` is empty, or an entry names no labelled commit or several. The policy puts
-    such a defect in `excluded-fixer` whatever sources it counts, so the score would drop it unseen."""
+    """Every problem with the item in directory `key`: a file naming another key; an ask that names a labelled commit,
+    which would lead a role to the fixes it is scored on; and a defect whose fixer source the policy cannot know. Its
+    `fixed_by` is empty, or an entry names no labelled commit or several. The policy puts such a defect in
+    `excluded-fixer` whatever sources it counts, so the score would drop it unseen."""
     problems = [
         Problem(rule="key-mismatch", where=key, detail=f"{file} names {named!r}")
         for file, named in (("item.json", item.key), ("labels.json", labels.key))
         if named != key
+    ]
+    problems += [
+        Problem(rule="fix-in-ask", where=key, detail=f"the ask of quest {quest.id} names the fix {commit.oid}")
+        for quest in item.quests
+        for named in OID.findall(quest.ask)
+        for commit in labels.commits
+        if commit.oid.startswith(named)
     ]
     for defect in labels.defects:
         where = f"{key} {defect.id}"

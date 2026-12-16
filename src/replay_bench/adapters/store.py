@@ -4,7 +4,7 @@ A set is a directory, `sets/<set>/`, whose name is the set's id:
 
 - `set.toml`: its description, provenance and `[policy]`;
 - `calls.toml`: the maintainer's calls on ambiguous defects, one table per item key. Without the file no call is made;
-- `items/<key>/`: `item.json`, `labels.json`, `pre-review.diff` and `fixes/`;
+- `items/<key>/`: `item.json` and `labels.json`;
 - `repos/<name>.git`: a bare clone of each repo its items name, by the repo's last path segment.
 
 A suite is a file, `suites/<suite>.toml`, whose `sets` lists set ids in order.
@@ -301,14 +301,16 @@ class Copy:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SetPlan:
     """What an importer read from its source, for `import_set` to write. `import_set` writes `set.toml` and
-    `calls.toml` itself, so no copy names either."""
+    `calls.toml` itself, so neither a copy nor a document names either."""
 
     kind: str
     source: Path
     description: str
     policy: Policy
     calls: Calls
-    copies: tuple[Copy, ...]
+    copies: tuple[Copy, ...] = ()
+    documents: Mapping[str, Mapping[str, object]] = MappingProxyType({})
+    """The JSON files the importer made rather than copied, each by its path in the set."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -425,11 +427,15 @@ def repo_path(set_dir: Path, item: Item) -> Path:
 
 def content_hash(directory: Path, policy: Policy) -> str:
     """The sha256, in hex, of the answer key in set directory `directory`, whose `set.toml` gives `policy`: of the
-    sorted list of each file's path and sha256, with `set.toml` counted by its `[policy]` alone. A run manifest
-    records it, so a run names the exact answer key it was scored on. The description and provenance record where the
-    key came from, not what it is, so one source imported on two days or from two paths gives one hash."""
+    sorted list of each file's path and sha256, with `set.toml` counted by its `[policy]` alone, and `repos/` left
+    out. A run manifest records it, so a run names the exact answer key it was scored on. The description and
+    provenance record where the key came from, not what it is, so one source imported on two days or from two paths
+    gives one hash. The items name each commit of a clone they rest on by its id, and two clones of one history
+    differ in their packs."""
     files = [
-        (relative, _file_hash(file)) for relative, file in _files(directory, PurePosixPath()) if relative != SET_FILE
+        (relative, _file_hash(file))
+        for relative, file in _files(directory, PurePosixPath())
+        if relative != SET_FILE and not _in_repos(relative)
     ]
     policy_digest = hashlib.sha256(_render_policy(policy).encode()).hexdigest()
     return _tree_hash([*files, (f"{SET_FILE} [policy]", policy_digest)])
@@ -465,7 +471,8 @@ def import_set(data_root: Path, set_id: str, plan: SetPlan, today: date) -> Impo
         provenance=Provenance(kind=plan.kind, source=str(plan.source), imported=today, source_hash=source_hash),
         policy=plan.policy,
     )
-    _write_whole(target, plan.copies, {CALLS_FILE: calls, SET_FILE: _render_set_info(info).encode()})
+    written = {name: _render_json(value) for name, value in plan.documents.items()}
+    _write_whole(target, plan.copies, {**written, CALLS_FILE: calls, SET_FILE: _render_set_info(info).encode()})
     return Imported("created", content_hash(target, info.policy))
 
 
@@ -949,7 +956,7 @@ def load_json(path: Path) -> object:
         raise FormatError(path, "", f"not valid JSON: {error}") from error
 
 
-def load_toml(path: Path) -> object:
+def load_toml(path: Path) -> dict[str, object]:
     """`path`'s decoded TOML. Raises `FormatError`: the file is missing, unreadable, not UTF-8 or not TOML."""
     text = _text(path)
     try:
@@ -1030,13 +1037,20 @@ def _name(name: str, what: str) -> str:
 
 
 def _planned_files(plan: SetPlan) -> list[tuple[str, str]]:
-    files: list[tuple[str, str]] = []
+    """Each file of the answer key `plan` would write, as `content_hash` counts them: no clone's."""
+    files = [(name, hashlib.sha256(_render_json(value)).hexdigest()) for name, value in plan.documents.items()]
     for copy in plan.copies:
+        if _in_repos(str(copy.to)):
+            continue
         if copy.source.is_dir():
             files += [(relative, _file_hash(file)) for relative, file in _files(copy.source, copy.to)]
         else:
             files.append((str(copy.to), _file_hash(copy.source)))
     return files
+
+
+def _in_repos(relative: str) -> bool:
+    return PurePosixPath(relative).parts[0] == REPOS
 
 
 def _files(root: Path, under: PurePosixPath) -> list[tuple[str, Path]]:

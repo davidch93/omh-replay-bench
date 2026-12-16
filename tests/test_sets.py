@@ -1,7 +1,8 @@
 """`bench sets`: the checks and counts `sets check` prints and what `sets list` names, over sets seeded through the
-store's set writer, and that writer's rules for a write onto a set that exists. Every kit here is synthetic, built
-around a real bare clone (see `conftest.py`)."""
+store's set writer; that writer's rules for a write onto a set that exists; and what `sets import` makes of a corpus,
+and refuses. Every kit and corpus here is synthetic, built around a real clone (see `conftest.py`)."""
 
+import json
 import tomllib
 from pathlib import Path
 
@@ -10,14 +11,14 @@ import pytest
 from replay_bench import cli
 from replay_bench.adapters import store
 
-from support import MAINTAINER_ONLY, Kit, bench, edit_json, seed_set, snapshot
+from support import MAINTAINER_ONLY, Kit, Repo, bench, edit_json, files_under, git, seed_set, snapshot
 
 
 @pytest.fixture
 def first(kit: Kit, data_root: Path) -> Kit:
     """The kit of set `first`, not seeded yet: item `widgets-12`, labelled D1 and D2, whose ambiguous D2 the
     maintainer called `drop`."""
-    kit.item("widgets-12", kit.document("labels.json")["defects"], calls={"D2": "drop"})
+    kit.item("widgets-12", kit.labels()["defects"], calls={"D2": "drop"})
     return kit
 
 
@@ -31,11 +32,8 @@ def test_a_set_holds_its_items_the_clone_they_name_and_its_calls(first: Kit, dat
         "calls.toml",
         "items",
         "items/widgets-12",
-        "items/widgets-12/fixes",
-        "items/widgets-12/fixes/dddddddddddd.patch",
         "items/widgets-12/item.json",
         "items/widgets-12/labels.json",
-        "items/widgets-12/pre-review.diff",
         "repos",
         "repos/widgets.git",
         "set.toml",
@@ -65,7 +63,7 @@ def test_writing_an_unchanged_source_again_writes_nothing(first: Kit, data_root:
 def test_writing_a_changed_source_onto_its_set_is_refused_and_the_set_kept(first: Kit, data_root: Path) -> None:
     seed_set(first)
     before = snapshot(data_root)
-    (first.path / "items" / "widgets-12" / "pre-review.diff").write_text("changed\n", encoding="utf-8")
+    edit_json(first.path / "items" / "widgets-12" / "item.json", lambda item: item.update(note="changed"))
 
     with pytest.raises(store.SetExists) as refused:
         seed_set(first)
@@ -238,3 +236,168 @@ def test_sets_check_refuses_a_set_named_twice(first: Kit, data_root: Path, capsy
 @pytest.mark.parametrize("argv", [["sets", "check"], ["sets", "check", "first", "--suite", "pooled"]])
 def test_sets_check_takes_sets_or_a_suite(argv: list[str], data_root: Path) -> None:
     assert bench(*argv) == cli.Exit.USAGE
+
+
+@pytest.fixture
+def source(tmp_path: Path, data_root: Path, bare_repo: Repo) -> Path:
+    """A corpus of one item, `widgets-12`, whose one defect a commit after its head fixed. The config names the field
+    root its repo is cloned from, where that clone holds a branch that was never pushed too."""
+    local = tmp_path / "fields" / "widgets"
+    git("clone", "-q", str(bare_repo.path), str(local))
+    git("-C", str(local), "switch", "-q", "-c", "private")
+    git("-C", str(local), "commit", "-q", "--allow-empty", "-m", "never pushed")
+    config = tmp_path / "xdg" / "omh-replay-bench" / "config.toml"
+    fields = f"[fields]\nroots = [{json.dumps(str(local.parent))}]\n"
+    config.write_text(config.read_text(encoding="utf-8") + fields, encoding="utf-8")
+
+    corpus_dir = tmp_path / "corpus" / "widgets-reviews"
+    item = corpus_dir / "items" / "widgets-12"
+    item.mkdir(parents=True)
+    (corpus_dir / "set.toml").write_text(
+        """\
+description = "Synthetic."
+
+[policy]
+fixer_sources = ["maintainer"]
+detectable_from = ["diff"]
+""",
+        encoding="utf-8",
+    )
+    (item / "item.toml").write_text(
+        f"""\
+key = "widgets-12"
+repo = "example/widgets"
+head_ref = "fix/trailing-lines"
+base_ref = "main"
+pre_review_head = "{bare_repo.head}"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "{bare_repo.base}"
+
+[[quests]]
+id = "issue-7"
+ask = '''
+# Keep the last line
+
+Input without a "\\n" at its end loses a line.
+'''
+""",
+        encoding="utf-8",
+    )
+    (item / "labels.toml").write_text(
+        f"""\
+key = "widgets-12"
+labeler = "a person"
+
+[[commits]]
+oid = "{bare_repo.fix}"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix"
+
+[[defects]]
+id = "D1"
+statement = "The last line is dropped."
+where = ["a.txt:1"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["{bare_repo.fix[:12]}"]
+evidence = "The fix keeps it."
+ambiguous = false
+ambiguity = ""
+""",
+        encoding="utf-8",
+    )
+    return corpus_dir
+
+
+def rewrite(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_a_corpus_imports_as_a_set_the_check_passes(
+    source: Path, data_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert bench("sets", "import", "corpus", source, "reviews") == cli.Exit.OK
+    assert capsys.readouterr().out.startswith("created set reviews: content ")
+
+    assert bench("sets", "check", "reviews") == cli.Exit.OK
+    assert {"  strict 1, lenient 1", "problems: none"} <= set(capsys.readouterr().out.splitlines())
+    reading = store.read_set(data_root, "reviews")
+    assert reading.entries[0].item.quests[0].ask == (
+        '# Keep the last line\n\nInput without a "\\n" at its end loses a line.\n'
+    )
+
+
+def test_an_import_takes_only_the_branch_the_items_name(source: Path, data_root: Path) -> None:
+    private = git("-C", str(source.parents[1] / "fields" / "widgets"), "rev-parse", "private")
+
+    bench("sets", "import", "corpus", source, "reviews")
+
+    clone = data_root / "sets" / "reviews" / "repos" / "widgets.git"
+    assert git("--git-dir", str(clone), "for-each-ref", "--format=%(refname)") == "refs/heads/main"
+    assert private not in git("--git-dir", str(clone), "cat-file", "--batch-all-objects", "--batch-check")
+
+
+def test_importing_an_unchanged_corpus_again_writes_nothing_though_its_repo_moved_on(
+    source: Path, data_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bench("sets", "import", "corpus", source, "reviews")
+    created = capsys.readouterr().out
+    before = snapshot(data_root)
+    local = str(source.parents[1] / "fields" / "widgets")
+    git("-C", local, "switch", "-q", "main")
+    git("-C", local, "commit", "-q", "--allow-empty", "-m", "later work")
+
+    assert bench("sets", "import", "corpus", source, "reviews") == cli.Exit.OK
+
+    assert capsys.readouterr().out == created.replace("created", "unchanged")
+    assert snapshot(data_root) == before
+
+
+def test_importing_a_changed_corpus_onto_its_set_is_refused(source: Path, data_root: Path) -> None:
+    bench("sets", "import", "corpus", source, "reviews")
+    before = snapshot(data_root)
+    rewrite(source / "items/widgets-12/labels.toml", 'severity = "high"', 'severity = "low"')
+
+    assert bench("sets", "import", "corpus", source, "reviews") == cli.Exit.REFUSED
+
+    assert snapshot(data_root) == before
+
+
+@pytest.mark.parametrize("fault", ["fix-in-ask", "fix-in-head", "commit-missing"])
+def test_a_corpus_that_gives_a_fix_away_or_names_no_commit_is_not_imported(
+    source: Path, data_root: Path, bare_repo: Repo, capsys: pytest.CaptureFixture[str], fault: str
+) -> None:
+    item, labels = source / "items/widgets-12/item.toml", source / "items/widgets-12/labels.toml"
+    match fault:
+        case "fix-in-ask":
+            rewrite(item, "loses a line.", f"loses a line. See {bare_repo.fix[:8]}.")
+        case "fix-in-head":
+            rewrite(item, bare_repo.head, bare_repo.qa_fix)
+        case _:
+            rewrite(labels, bare_repo.fix, "0" * 40)
+            rewrite(labels, bare_repo.fix[:12], "0" * 12)
+
+    assert bench("sets", "import", "corpus", source, "reviews") == cli.Exit.FOUND
+
+    assert [line.split(": ")[:3] for line in capsys.readouterr().out.splitlines()] == [["reviews", "widgets-12", fault]]
+    assert files_under(data_root) == {}
+
+
+def test_a_corpus_whose_repo_has_no_clone_here_is_not_imported(
+    source: Path, data_root: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rewrite(source / "items/widgets-12/item.toml", "example/widgets", "example/gadgets")
+
+    assert bench("sets", "import", "corpus", source, "reviews") == cli.Exit.FOUND
+
+    assert "no clone of gadgets under the config's [fields] roots" in caplog.text
+    assert files_under(data_root) == {}

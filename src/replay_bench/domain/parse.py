@@ -2,12 +2,13 @@
 
 Every refusal is one `FormatError` naming the file, the field (as `defects[2].class`) and the reason. Two policies:
 
-- **Keys.** A file written against one of this tool's own contracts (an arm, a bundle, a verdict, a match, a set's
-  `set.toml`, a suite, a run's `manifest.json`, a round's `manifest.json`, `grades.json` and `adjudication.json`, a
-  matcher's record and attempts, a blinding assignment, a calibration and its calls, a host's `host.json`) refuses a
-  key it does not know, so a misspelt key fails instead of being dropped. A set's item and labels files, a run's
-  findings files, what a host serves, the events a run streams and the result a matcher session prints, are read as
-  projections: their writers recorded more than the engine reads, and the keys it does not read are ignored.
+- **Keys.** A file written against one of this tool's own contracts (an arm, a bundle, a verdict, a match, the
+  `set.toml` of a set or a corpus, a suite, a run's `manifest.json`, a round's `manifest.json`, `grades.json` and
+  `adjudication.json`, a matcher's record and attempts, a blinding assignment, a calibration and its calls, a host's
+  `host.json`) refuses a key it does not know, so a misspelt key fails instead of being dropped. A set's item and
+  labels files, a run's findings files, what a host serves, the events a run streams and the result a matcher session
+  prints, are read as projections: their writers recorded more than the engine reads, and the keys it does not read
+  are ignored.
 - **Ids.** An id another file cites is unique where it is defined: a label's defects, a run's findings, a bundle's
   defects, sides and side findings. A verdict that grades a defect or a side twice parses, so `checks.check_verdict`
   can name it.
@@ -276,6 +277,14 @@ def parse_set_info(value: object, path: PurePath) -> SetInfo:
         ),
         policy=_policy(doc),
     )
+
+
+def parse_corpus_info(value: object, path: PurePath) -> tuple[str, Policy]:
+    """A corpus's `set.toml`, from its decoded TOML: its set's description and policy. The import adds the provenance.
+    Raises `FormatError`."""
+    doc = _Object.of(value, path, "")
+    doc.only("description", "policy")
+    return doc.string("description"), _policy(doc)
 
 
 def _policy(doc: _Object) -> Policy:

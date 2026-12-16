@@ -1,5 +1,5 @@
-"""Read-only questions to git, asked through `proc`: of a set's bare clones, of the checkout this tool runs from, and
-of the local omh clone a host stages a commit from, whose tree `archive` writes out without touching the clone.
+"""Git, through `proc`: read-only questions to a set's bare clones, the checkout this tool runs from, and the local
+clones a host stages omh from and a set's import takes its bare clones from, neither of which is ever written.
 
 Git runs without the maintainer's global or system config, so no hook path, alias or credential helper set there can
 act on a set's copy.
@@ -16,6 +16,8 @@ GIT_TIMEOUT_S = 30.0
 """Each question is a local object lookup, done in milliseconds; the bound only stops a wedged git."""
 ARCHIVE_TIMEOUT_S = 120.0
 """`git archive` writes a commit's whole tree: about a second for omh's; the bound only stops a wedged git."""
+CLONE_TIMEOUT_S = 600.0
+"""A local clone packs one branch's whole history, with no network."""
 
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
 
@@ -46,6 +48,32 @@ def missing_commits(git_dir: Path, oids: Iterable[str]) -> list[str]:
         for oid in oids
         if not OBJECT_ID.fullmatch(oid) or _git(git_dir, "cat-file", "-e", f"{oid}^{{commit}}").returncode != 0
     ]
+
+
+def contains(git_dir: Path, head: str, oid: str) -> bool:
+    """Whether commit `oid` is `head` or one of its ancestors, in the repository at `git_dir`, which holds both.
+
+    Raises:
+        proc.ProcError: git cannot be started, or ran past its bound.
+    """
+    return _git(git_dir, "merge-base", "--is-ancestor", oid, head).returncode == 0
+
+
+def clone_branch(source: Path, branch: str, to: Path) -> None:
+    """Clone `branch` of the local repository at `source`, bare, to `to`. Only its own history goes in: `source` may
+    hold branches that were never pushed, and `--no-local` keeps git from copying their objects along.
+
+    Raises:
+        NotARepository: `source` holds no repository.
+        GitError: git refused, as for a branch `source` does not hold.
+        proc.ProcError: git cannot be started, or ran past its bound.
+    """
+    if not source.is_dir() or _git_in(source, "rev-parse", "--git-dir").returncode != 0:
+        raise NotARepository(f"{source}: not a git repository")
+    argv = ["git", "clone", "--quiet", "--bare", "--no-local", "--no-tags", "--single-branch", f"--branch={branch}"]
+    done = proc.run([*argv, "--", str(source), str(to)], timeout_s=CLONE_TIMEOUT_S, env=GIT_ENV)
+    if done.returncode != 0:
+        raise GitError(f"git clone of {branch} from {source} exited {done.returncode}: {done.stderr.strip()}")
 
 
 def top_level(git_dir: Path, oid: str) -> frozenset[str] | None:

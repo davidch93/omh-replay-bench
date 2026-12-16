@@ -35,7 +35,7 @@ purpose, update the rule in the same commit.
 | --- | --- | --- |
 | domain | `domain/` | itself and the stdlib. No I/O, clock, environment or subprocess. |
 | roles | `roles/` | domain |
-| adapters | `adapters/` | domain and `proc.py`. `host.py` may also import `claude.py`, `credential.py` and `git.py`, and `checkout.py` `git.py`. |
+| adapters | `adapters/` | domain and `proc.py`. `host.py` may also import `claude.py`, `credential.py` and `git.py`, `checkout.py` `git.py`, and `corpus.py` `git.py` and `store.py`. |
 | app | `config.py` | domain |
 | | `report.py` | domain: it renders scores, comparisons, a round's check, and a calibration's sheet and agreement, and reads nothing |
 | | `guard.py` | the stdlib |

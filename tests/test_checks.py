@@ -125,6 +125,17 @@ def test_a_defect_no_commit_fixed_is_named(document: Load) -> None:
     assert item_problems(document, no_fixer) == [("fixer-unknown", "widgets-12 D2")]
 
 
+@pytest.mark.parametrize("named", ["dddddddddddddddddddddddddddddddddddddddd", "ddddddd"], ids=["full", "short"])
+def test_an_ask_that_names_a_labelled_fix_is_named(document: Load, named: str) -> None:
+    item = document("item.first-set.json")
+    item["quests"][0]["ask"] = f"Keep the last line. Landed as {named}."
+    labels = parse.parse_labels(document("labels.json"), PATH)
+
+    found = checks.check_item("widgets-12", parse.parse_item(item, PATH), labels)
+
+    assert [(problem.rule, problem.where) for problem in found] == [("fix-in-ask", "widgets-12")]
+
+
 def test_a_call_on_a_defect_no_label_holds_is_named(document: Load) -> None:
     labels = parse.parse_labels(document("labels.json"), PATH)
     calls: model.Calls = {("widgets-12", "D2"): "keep", ("widgets-12", "D9"): "drop", ("widgets-99", "D1"): "out"}
