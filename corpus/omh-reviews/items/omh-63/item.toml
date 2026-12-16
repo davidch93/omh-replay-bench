@@ -1,0 +1,87 @@
+key = "omh-63"
+repo = "davidch93/omh"
+head_ref = "feat/60-quiet-pass"
+base_ref = "main"
+pre_review_head = "0fbbfd506f7a566dc40d9f81fee4beb7aacb7a82"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "d9a728c58618ecde1026d1298c071c2e5dfd9f10"
+
+# Issue #60 as it stood at the PR's first commit, 2026-12-15T13:59:29Z.
+[[quests]]
+id = "issue-60"
+ask = '''
+# feat(gate): a check that passes costs no model request
+
+## Context
+A quest gets faster when it makes fewer model requests. Today OMH adds requests of its own even when nothing is wrong:
+
+- **At a stop whose check passed.** OMH posts `verifying` and `green` while the stop's hook runs, and the host continues the run for any notice posted then. So the Conductor answers "passed" with a second closing message, which takes it 2–4 s.
+- **At a push with no receipt.** The guard refuses, the Conductor runs the check, then it pushes again: two requests more. The usual cause is a check run in one call with other commands, which OMH doesn't count. A real model did that both times in davidch93/go-tutorial#1. In this repo's Claude Code transcripts, whose agents were never told which forms count, it is all but 1 of 252 check runs.
+
+In that quest 3 of the 13 requests were OMH's: one after an unverified stop, which stays, and two at the push.
+
+Code can do both jobs. A prototype (76 lines added) ran beside `main` at 644997f, with the real plugin in OpenCode 2.5.1 and one scripted Conductor. Model requests per quest:
+
+| The Conductor | `main` | Prototype |
+|---|---|---|
+| runs the check alone, then stops | 4 | 3 |
+| runs the check in one call with its edit, commits, pushes | 6 | 4 |
+| pushes a commit whose check fails | 4 | 4, and the refusal holds the failure |
+
+## Scope
+**1. A stop with nothing to wait for and nothing to fix ends the run.**
+- **`verifying`** is posted only when there is a wait: the tree has no passing receipt, or a review is due. The renderer returns nothing otherwise, and the runner then posts nothing.
+- **`green`** is quiet when the check passed on the Conductor's own run and no Critic ran. `Notice` (`host/types.ts`) gets an optional `quiet`. The adapter posts a quiet notice once the run has ended (`session.execution.*`), with `resume: false`. Posted during the hook it continues the run, whatever `resume` and `delivery` say (all four combinations tried).
+  - The user sees the same line, `OMH ✓ bun run check passed on ad4541d`.
+  - The Conductor reads the text with the user's next prompt, in the same request. So the text gives the result only, without "Push or open a PR if the user asked for one".
+- **Everything else still continues the run**: a red, a plan step, a stop with no check, a pass from OMH's own run, and any verdict of the Critic.
+
+**2. At a push, OMH runs the check when nothing has**, as it does at a stop. Since #58 (PR #62), `shipCheck` gives the rule `no-receipt` only when a run of the check is the next step, so that rule alone triggers it. The run goes in `judge` (`gate/ship.ts`), at most once per push. `gate/ship-check.ts` gets no new row or question, and its order stays: only wording changes there.
+- Post one status notice, *"OMH ▸ running `<check>` on `<tree>` before the push"*. Posted from `execute.before`, it shows at once and reaches the Conductor with the call's result, so it costs no request.
+- Run the check once on the work tree through `createEnsureReceipt` (`gate/receipts.ts`), under the call's signal:
+
+| The run | Result |
+|---|---|
+| passed | read the work tree and what the commit leaves out **again**, then judge again: the push runs, or #58's rows refuse or ask |
+| failed | refuse, with the output's last 40 lines: *"OMH ran `<check>` on your working tree before the push, and it fails. Fix it, or tell the user why not."* The words hold whether or not the commit leaves files out. |
+| interrupted | refuse, and record nothing |
+
+- **Why read again**: a pass speaks for the tree the run left. When the check writes a report or fixes a file, that is not the tree read before the run. A prototype on d9a728c that judged its first reads again said "has no passing check" right after OMH's own passing run. With fresh reads, the refusal names the file.
+- **The next push of a commit whose run failed asks the user**, as today. If the failing check also changed a file git doesn't ignore, #58's refusal over that file can come first, once.
+- **The refusal over the quest's own files stops asking for a run** (*"run `<check>`, then push"*), since OMH does it at the next push. Its two wordings in `withNoPass` can then be one.
+- When the work tree can't be hashed, or the second judgement is `no-receipt` again, refuse as today.
+- The `ship` row keeps today's rules, which the report counts (#28): `red` after a failed run, `no-receipt` after an interrupted one.
+- The rows above `no-receipt` stay first: no check, no quest, another worktree, a commit in the same line, and a commit that leaves out the quest's own files.
+- Ten cases of this ran on the fake host with the prototype, with and without files left out. OMH ran the check once in each, and every push went out or reached the user by the third try.
+- The host allows the wait: a call held for 150 s in `execute.before` then ran and reported its exit code, and one held for 4 s past its own 1 s timeout did too.
+
+**Docs**: `docs/explanation/architecture.md` (section 2's notices and "The ship guard"), and the glossary's ship guard line.
+
+No edge, counter or cap changes, so the graph freeze (#1) holds.
+
+**Not in scope:**
+- **Counting a check that runs in one call with other commands.** After this, such a run costs one more run of the check and no request. The hand run's `reason: form` rows say whether it is worth more.
+- **More cases for the guard.** After this it is frozen like the graph (#1). A gap that costs one more question or refusal is a known limit in the PR, not more code.
+
+## Acceptance criteria
+- [ ] Through `startOnFake()`, the Conductor's own passing run and then a stop post one notice, which is quiet, and the quest is at `ready`.
+- [ ] After a red, an unverified stop and a pass from OMH's own run, the notices are not quiet, and `verifying` comes first as today.
+- [ ] A push with no receipt and a passing check calls `exec` once and runs. Its rows are a `receipt` by OMH and a `ship` with `ok`.
+- [ ] With a failing check the push is refused with the rule `red`, and the refusal holds the output's tail. Pushing the same commit again asks the user and runs nothing.
+- [ ] With the user's `notes.md` beside the commit, a push with no receipt calls `exec` once, then asks about that file in the same call.
+- [ ] With a check that passes and writes a file git doesn't ignore, the push is refused with the rule `uncommitted`, naming the file, after one `exec`. Pushed again, it asks and runs nothing.
+- [ ] A push that leaves out a file of the quest's is refused before any run, and the refusal doesn't ask for one.
+- [ ] A signal aborted during the run refuses the push and records no receipt.
+- [ ] Each new string is snapshot-tested.
+- [ ] `bun run host-check`: a quiet notice adds no model request, and its text is in the next prompt's request. A shell call held past its own timeout in `execute.before` still runs and reports its exit code.
+- [ ] `graph/edges.ts` is unchanged.
+
+## Depends on
+- #58 fix(gate): the ship guard asks about files that were uncommitted before the quest, which edits the same rows
+
+Part of #1.
+'''

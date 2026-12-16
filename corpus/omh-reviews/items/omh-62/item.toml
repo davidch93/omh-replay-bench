@@ -1,0 +1,70 @@
+key = "omh-62"
+repo = "davidch93/omh"
+head_ref = "fix/58-uncommitted-files"
+base_ref = "main"
+pre_review_head = "fefefbc9de408e24722db9fddda4cecd56842bdc"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "a78b0fef983f6fc0538a62f329e6d5f82b4ecb04"
+
+# Issue #58 as it stood at the PR's first commit, 2026-12-15T12:05:39Z.
+[[quests]]
+id = "issue-58"
+ask = '''
+# fix(gate): the ship guard asks about files that were uncommitted before the quest
+
+## Context
+The ship guard (#19, PR #57) judges the commit being pushed, not the work tree. When the check passed on the work tree but not on the commit, it refuses: *"OMH: the check passed on your working tree, but it differs from the commit you're pushing. Commit or remove those changes (`git status` lists them), then push."*
+
+That row is there to catch a forgotten `git add`. But the files left out may be the user's own, uncommitted since before the quest, such as a `notes.md`. Reproduced on `main` at 644997f:
+- When the Conductor commits only its own work, every push is refused. Running the check again reads the same work tree, so it gives no receipt for the commit. A push at `ready` is refused the same way.
+- The message tells an agent to commit or delete the user's files.
+
+The guard's rule is to refuse when the Conductor can settle it, and to ask when only the user can. This row breaks it.
+
+## Scope
+**`packages/core/src/gate/ship.ts`**. Where that row applies today, read what the commit leaves out with `diffStat(headTree, workTree)` (`git.ts`), and what the quest changed with `diffStat(startTree, workTree)`. A renamed file counts under both its paths.
+
+| What the commit leaves out | Result |
+|---|---|
+| At least one file the quest changed | refuse, naming only those: *"OMH: the check passed on your working tree, but the commit you're pushing leaves out <paths, ≤ 200 chars>. Commit what this change needs, delete only files you made, then push."* |
+| Only changes from before the quest | `ask`, naming them: *"The check passed with changes that this commit leaves out and that were there before this quest: <paths, ≤ 200 chars>. Push anyway?"* |
+| Unknown: a read is `failed` or `too-large` | `ask`: *"The check passed on your working tree, but it differs from the commit you're pushing. Push anyway?"* |
+
+- The order of the rows stays as it is, and so does the rule that a receipt speaks for one exact tree (invariant 4). The user's yes lets the push run and writes `confirmed`. It never counts as a pass.
+- `shipCheck` stays pure: `pushOf` does the reads, under the handler's signal, and only when the two trees differ.
+- All three results write the `uncommitted` rule on the `ship` row, as the first argument of `refuse` and `ask` (PR #61).
+- **Docs**: the guard's "asks when" lists in `docs/explanation/architecture.md` (The ship guard) and `docs/reference/glossary.md`.
+
+A prototype took about 50 lines. 909 of 910 tests passed, and the one failure was the snapshot of the old wording.
+
+**In the same PR, two small fixes from the warm-up quest** (davidch93/go-tutorial#1), the first in which a real model pushed through the guard. Each is a commit of its own.
+- **A push piped into `tail` runs with `pipefail`.** Both push attempts ended in `2>&1 | tail -5`, which exits 0 when the push fails, so a failed push would end its quest as `shipped`. PR #57 left this out because most older push lines ran something after the push. Now that the prompt asks for a push in a command of its own, the pipe is what is left. In `shipGuard`'s `onToolBefore`, answer `{ pipefail: true }` when the push is the line's last command but for one pipe into `tail`, the form `matches` already accepts for the check. Not for `head`, which closes the pipe early and could fail a push that worked.
+- **The Conductor's prompt asks for the check in a command of its own.** It followed those words for the push, but ran the check in the same shell call as its edits both times. The second run gave no receipt (`reason: form`), and the push after it was refused. #60 then has OMH run the check at such a push, and this line saves that run. In `packages/assets/prompts/conductor.md`, replace *"OMH records a run of the check alone or piped into tail; there is no gate to call."* with *"Run it in a command of its own, alone or piped into tail: OMH records only that form, and there is no gate to call."*
+
+**Decided on 2026-12-15: the opposite case gets no question for now.** The warm-up quest committed with `git add -A`. A user's untracked `notes.md` from before the quest then goes into the commit, the check passes on that same tree, and the push runs with no question (reproduced on the fake host at 644997f).
+- Asking needs a new state field, the commit at the quest's start, to tell the user's changes from the quest's. It would also ask each time the user says "commit my changes and push", which is a common way to work.
+- So the guard doesn't ask. Look for it in the hand run's commits: if a user's own file goes out that way, decide again. Nothing in the scope above depends on this.
+
+**Not in scope:**
+- **Stashing the user's files, or checking the commit in a worktree of its own.** Both would give a real receipt. The first moves files the user may have open, and the second needs the project's dependencies installed again.
+- **A file the user edits during the quest.** It reads as the quest's, so the push is refused and the Conductor has to ask them about it.
+
+## Acceptance criteria
+- [ ] Through `startOnFake()`, with a user's untracked file there before the quest: the Conductor runs the check, commits its own work and pushes. The guard asks and names that file. Yes lets the push run and writes `confirmed`, no refuses it and writes `declined`.
+- [ ] The same with a tracked file the user had modified before the quest.
+- [ ] With a new file the quest made also left out, the push is refused, and the refusal names that file and not the user's. Once it is committed, the next push asks about the user's file.
+- [ ] When either `diffStat` fails, the guard asks, with no paths.
+- [ ] A passing receipt on the commit's own tree lets the push run with no question, whatever the work tree holds.
+- [ ] The refusal and both questions are snapshot-tested, and none tells the Conductor to remove a file it did not make.
+- [ ] `git push 2>&1 | tail -5` is answered with `pipefail`, and with exit 1 it raises no `shipped`. `git push | head -5` and a plain `git push` are answered without it.
+- [ ] `conductor.md` asks for the check in a command of its own, and its prompt-size test still passes.
+
+## Depends on
+- #19 feat(gate): ship guard on execute.before
+
+Part of #1.
+'''

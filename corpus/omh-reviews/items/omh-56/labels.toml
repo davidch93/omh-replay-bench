@@ -1,0 +1,122 @@
+key = "omh-56"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "e6ce17d1f194771abc2404b8659347ff2c9a93ff"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(graph): a red tree whose check has passed since is judged again"
+
+[[commits]]
+oid = "f2b9c8c97e5b5eaa9c80f80a1f02a78b83941488"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(graph): a green no longer loops when something else writes to the tree"
+
+[[commits]]
+oid = "093d7a387eae6b69c1357c018811e755e9de062e"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(runtime): the user's prompt gives a red quest fresh fix rounds"
+
+[[commits]]
+oid = "d81246edca47d6339761853a7ad778134492efe6"
+source = "maintainer"
+kind = "cleanup"
+note = "fix(graph): a tree that a background shell leaves after a green is verified (repairs f2b9c8c, which the review added, so it names no defect of the reviewed head)"
+
+[[commits]]
+oid = "f7d205730db193bf9f7051ce4d575afe28187b8b"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(verify): a pending stop posts no unhashable notice"
+
+[[commits]]
+oid = "b2c30c85aadd3d4cc176554ccb7e216437f1da26"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(verify): the step notice no longer denies a later tick"
+
+[[commits]]
+oid = "ff7992902d5f3fa71fddded0a91f0f99c25a59b3"
+source = "maintainer"
+kind = "mixed"
+note = "test: cover two rules nothing held, and drop a test tsc already covers"
+
+[[defects]]
+id = "D1"
+statement = "A stop whose tree cannot be hashed posts the `unhashable` notice even while a goal runs or a question is open. Such a stop is not the end of the work, and the notice continues the Conductor's run in the middle of it."
+where = ["packages/core/src/verify/facts.ts:21"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["f7d205730db1"]
+evidence = "Run at the reviewed head with a goal running: the notice was posted."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "The step notice looks only for the first step not done. With the first step open and a later one ticked, it says that no step of the plan is ticked yet."
+where = ["packages/core/src/verify/notices.ts:62"]
+class = "false-claim"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["b2c30c85aadd"]
+evidence = "Run at the reviewed head with the second of two steps done: \"no step of the plan is ticked yet\"."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D3"
+statement = "No test holds the rule that receiptOn states: a pass on a tree outranks a later failure on the same tree."
+where = ["packages/core/src/gate/receipts.ts:21", "packages/core/src/gate/receipts.test.ts:331"]
+class = "missing-test"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["ff7992902d5f"]
+evidence = "Run at the reviewed head: with receiptOn changed to return the latest receipt, all 537 tests of the package still pass."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D4"
+statement = "A red tree stays judged even once its check has passed. When the failure was a flake and the Conductor's own rerun passes with no edit, the next stop is skipped as already judged, and the quest never goes green."
+where = ["packages/core/src/graph/guards.ts:24"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["e6ce17d1f194"]
+evidence = "The fix judges such a tree again."
+ambiguous = true
+ambiguity = "The ask has a stop on a tree OMH already judged change nothing."
+
+[[defects]]
+id = "D5"
+statement = "When something other than the Conductor keeps writing to the tree, such as a dev server's log, each green brings another stop, which finds a changed tree and verifies again. Nothing caps that loop."
+where = ["packages/core/src/graph/edges.ts:119"]
+class = "behaviour"
+severity = "high"
+detectable_from = "tree"
+origin = "introduced"
+fixed_by = ["f2b9c8c97e5b"]
+evidence = "Seen on a real model: 19 check runs in 6 minutes. It follows from the `ready -> build` edge and from how the runner takes it at a stop, both as they were before the PR, against invariant 5."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D6"
+statement = "A prompt from the user during a red quest only adds a follow-up. The fix rounds already spent still count, so the next red can escalate at once though the user has just given new help."
+where = ["packages/core/src/runtime/runner.ts:354"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "tree"
+origin = "introduced"
+fixed_by = ["093d7a387eae"]
+evidence = "The fix resets the rounds at the user's prompt."
+ambiguous = true
+ambiguity = "The ask gives fresh rounds only through the escalation question."

@@ -1,0 +1,128 @@
+key = "omh-57"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "0fe84666772a8a862f29ac669b0f5838e067fd50"
+source = "maintainer"
+kind = "cleanup"
+note = "refactor(gate): the push reader gets its own file"
+
+[[commits]]
+oid = "441fde77d4b044e5d6c1cbcda45da5eea9eb093e"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): shipped names the tree the guard judged"
+
+[[commits]]
+oid = "acdc41bcb1151797c047d7cbe0977b5a6b6f3cbc"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): the PR for a commit already pushed asks nothing twice"
+
+[[commits]]
+oid = "dfa3f43cfdfbbc2d4ef029d9491df623a7b6af56"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): a push that can have no receipt is asked about, not refused"
+
+[[commits]]
+oid = "fde523fbb6a25874facdefca254cb04103e826c2"
+source = "maintainer"
+kind = "scope"
+note = "feat(agents): the Conductor's prompt says to push in a command of its own"
+
+[[commits]]
+oid = "eeb5fa7af978adafd43b01f2243b2968749046a2"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): the push reader follows subshells, redirections and comments"
+
+[[commits]]
+oid = "d7dc4c0934e7f0c12633ede0451503d8b7070a34"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(runtime): work after a push at ready still starts the next quest"
+
+[[commits]]
+oid = "644997f86fd9ff79609a9eb54eb9137d9adb5356"
+source = "maintainer"
+kind = "cleanup"
+note = "test(core): drop a test of short that the notice snapshots cover"
+
+[[defects]]
+id = "D1"
+statement = "After a push, the guard reads HEAD again to say what shipped. A line that commits after it pushes, `git push && git commit …`, has moved HEAD by then, so the new commit's tree is recorded as shipped though nothing checked or pushed it."
+where = ["packages/core/src/gate/ship.ts:194"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["441fde77d4b0"]
+evidence = "Run at the reviewed head: shippedTree was the tree of the commit made after the push."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "When the user has approved a push whose check fails, the `gh pr create` that follows for the same commit asks the same question again."
+where = ["packages/core/src/gate/ship.ts:128"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["acdc41bcb115"]
+evidence = "Run at the reviewed head with the commit recorded as shipped: shipCheck still asks."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D3"
+statement = "The guard misses a push in common forms, so it runs unjudged: one in a subshell whose output is redirected, `(cd x && git push) 2>&1 | tail -3`, and one with a redirection and no space, `git push>log`."
+where = ["packages/core/src/gate/ship.ts:54", "packages/core/src/gate/commands.ts:75"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["eeb5fa7af978"]
+evidence = "Run at the reviewed head: shipIn found no push in either line."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D4"
+statement = "The guard takes a `)` inside quotes, or one that closes a `$(…)` with a pipe in it, for the end of the subshell. It then judges the push in the directory outside, which can be another repo."
+where = ["packages/core/src/gate/ship.ts:66", "packages/core/src/gate/ship.ts:84"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["eeb5fa7af978"]
+evidence = "Run at the reviewed head: for `(cd x && echo ')' && git push)` the push was placed in the outer directory."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D5"
+statement = "A push from another worktree or repo is refused, though no run there could ever give a receipt, so the refusal leaves the Conductor nothing it can do."
+where = ["packages/core/src/gate/ship.ts:162"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["dfa3f43cfdfb"]
+evidence = "The fix asks the user."
+ambiguous = true
+ambiguity = "The ask prescribes the refusal."
+
+[[defects]]
+id = "D6"
+statement = "A prompt held at `ready` is dropped when a push ships the quest. \"Push it, then add the flag\" loses its second half: the edits that follow start no quest, so nothing verifies them."
+where = ["packages/core/src/runtime/runner.ts:462"]
+class = "behaviour"
+severity = "high"
+detectable_from = "tree"
+origin = "introduced"
+fixed_by = ["d7dc4c0934e7"]
+evidence = "It follows from how the runner, which the diff leaves as it was, drops the held prompt when a quest leaves `ready`."
+ambiguous = false
+ambiguity = ""

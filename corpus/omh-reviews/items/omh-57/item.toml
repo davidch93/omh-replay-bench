@@ -1,0 +1,81 @@
+key = "omh-57"
+repo = "davidch93/omh"
+head_ref = "feat/19-ship-guard"
+base_ref = "main"
+pre_review_head = "6740fb0ff21c6fba1ef9b5b4cba2b609e28af722"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "ff7992902d5f3fa71fddded0a91f0f99c25a59b3"
+
+# Issue #19 as it stood at the PR's first commit, 2026-12-15T06:38:11Z.
+[[quests]]
+id = "issue-19"
+ask = '''
+# feat(gate): ship guard on execute.before
+
+## Context
+The ship guard is the one hard edge. Nothing the Conductor pushes leaves without a passing receipt on the exact tree and, where review is required, a review that covers that tree, unless the user says yes to pushing it anyway. It sits on the stable `execute.before` hook, so it holds even if the experimental idle edge changes or misfires. It checks **the commit being pushed** (`HEAD^{tree}`), not the working tree: an uncommitted fix must not let a broken commit through (review change 10). The review rows are #17's, so this guard lands with receipts alone, before the Critic exists.
+
+## Scope
+**`packages/core/src/gate/ship.ts`**:
+- **`isShip(command)`**: split the command into simple commands with `splitCommands` (`gate/commands.ts`, #16): quote-aware, on `&&`, `||`, `;`, `|`, `|&`, a lone `&` and newlines. It does not parse a subshell, so first drop a leading `(` and a trailing `)` from each part: `(cd x && git push)` splits into `(cd x` and `git push)`, and `push)` is not `push`. A part matches when its first word, after any `VAR=x` assignments, is one of:
+  - `git` with the subcommand `push` (flags and `-C <dir>` allowed)
+  - `gh pr create`
+  - `glab mr create`
+
+  `ship.patterns` adds more. This is a guardrail for the Conductor, not a security boundary: the user can always push from their own terminal. A Code Mode automation would run a shell command later with no tool hook (#5), so the Conductor is refused those tools (PR #54).
+- **`shipCheck(state, command, headTree, workTree)`** returns `ok`, `refuse(reason)` or `ask(question)`. `receiptOn` (`gate/receipts.ts`, PR #56) says which receipt speaks for a tree: a passing one, else its latest failing one. The first row that applies wins:
+  | Situation | Result |
+  |---|---|
+  | No check resolves | `ask`: *"No project check found (set `check`, or add a Checks section to AGENTS.md). Push unverified?"* |
+  | A part before the ship part can move `HEAD`: `git commit`, `merge`, `rebase`, `pull`, `cherry-pick`, `revert`, `am`, `reset`, `checkout` or `switch` | refuse: *"OMH checks the commit you push before your command runs. Commit first, then push in a separate command."* |
+  | No passing receipt for `headTree`, but one for `workTree` | refuse: *"OMH: the check passed on your working tree, but it differs from the commit you're pushing. Commit or remove those changes (`git status` lists them), then push."* |
+  | No passing receipt for `headTree`, but a failing one | `ask`: *"The check fails on the commit you're pushing (tree `<tree:7>`): <the receipt tail's last non-empty line, ≤ 200 chars>. Push anyway?"* |
+  | No passing receipt for `headTree` | refuse: *"OMH: the commit you're pushing (tree `<tree:7>`) has no passing check. Run `<check>` on it, then push."* |
+  | Otherwise | `ok` |
+
+  #17 adds the review rows, a review that does not cover the head tree and a spent review cap, after the receipt rows and before `ok`.
+
+  **Why a part that moves `HEAD` is refused.** The guard runs before the command, so it reads the `HEAD^{tree}` from before the commit. In `git commit -am x && git push`, a passing receipt on the previous commit would let an unchecked commit through, and that is the usual state for a follow-up push, since `newQuest` keeps the session's receipts. `git pull --rebase && git push` likewise pushes a merged tree nobody checked. Of 71 push commands in this repo's Claude Code transcripts (2026-12-14, #1), 1 had a commit before the push in the same command, so the refusal rarely costs a turn, and predicting the commit's tree is not worth it.
+
+  **Why the refusal offers no stop as a way out.** A stop runs the check only on a tree that this quest changed and OMH has not judged (PR #56). When the user asks to push a branch and nothing was edited, the stop ends the quest as `no-change` with nothing checked. The Conductor's own run settles it, and saves a turn.
+
+  **Why a red commit is asked about, not refused.** The user can push from their own terminal anyway, so a refusal protects nothing the question doesn't, and it teaches people to push outside OMH whenever the repo is red, for example when a test was already failing before the quest. The answer is recorded: `confirmed` or `declined`.
+- **Whose calls.** Judging the Conductor's own calls is enough because the only subagents it may start are Scouts, whose shell can't push (PR #54). The user's own subagents will join that list later. The PR that adds them must also have this guard judge a push from a subagent the Conductor started. Build nothing for it here.
+- **`onToolBefore`** on a shell call by the Conductor (`call.agent === AGENT.conductor`, `call.kind === "shell"`): if `isShip(call.command)`, read the state with `runner.read`, take `headTree(dir, { signal })` and `treeHash(dir, { signal })` (#11) under the handler's signal, and run `shipCheck`.
+  - `dir` is where the push runs: `call.cwd`, or the `-C <dir>` the command names, resolved against `call.cwd`. A push from another worktree then finds no receipt for its tree and is refused.
+  - Before the first commit `headTree` answers `no-head` (#11): let the command run, since git has nothing to push.
+  - If `headTree` fails, refuse with git's reason: *"OMH: git could not read the commit you're pushing: <reason>"*. A failed `treeHash` only drops the working-tree row, since the guard judges the commit: `shipCheck` takes `workTree` as optional.
+  - On a refusal, throw `ToolRefusal(reason)`.
+  - An `ask` passes the handler's `signal` (#4), and `execute.before` waits for the answer (#5). If the user interrupts, the host drops the call and the signal aborts; on a reload the plugin's stop aborts it too, since the scoped host merges the two. The question then closes as `dismissed`, and the guard refuses. The question lives and dies with the call, so it is never stored as the quest's `question`.
+  - Append one `ship` trace row per ship command (#14): verdict `ok`, `refused`, `confirmed` (the user said yes) or `declined`. Write it once the verdict is known, then throw `ToolRefusal`: `append` never rejects, so neither a failed write nor a bug in the row lets a push through. Leave `tree` out when `headTree` failed. A long `reason`, then the `command`, are cut to fit the row's 4 KB.
+- **`onToolAfter`**: a ship command by the Conductor that exits 0 dispatches `{ on: "shipped", tree }` (#15), with the `headTree` the guard checked (a push moves no `HEAD`, and the guard refused any part before it that could, so `headTree(dir)` again gives the same tree). A second delivery is dropped by the scoped host, and a `shipped` at `done` matches no edge. `step` stores the tree wherever the quest is, and a stop at `build` on that very tree ends the quest as `shipped`, with no second verify: the guard already required a passing receipt on it, and a review where one is needed, or the user's yes (#12). The Conductor usually pushes before its first stop, and verifying again would cost it a turn and a `green` notice about work it has already pushed.
+- **A push from `ready`.** The usual push comes after the `green` notice, once the user says "push it". The runner holds a Conductor prompt at `ready` until its work shows (#15), so that push ships the quest that went green, along `ready -shipped-> done`, with that quest's receipts (and, from #17, its reviews) in view. Work done by shell commands alone and pushed before any stop also ships from `ready`. The guard still judges the pushed tree, so only #28's numbers book that work to the quest at `ready`.
+
+## Acceptance criteria
+- [ ] `isShip` matches: `git push`, `git push -u origin x`, `git -C repo push`, `git add . && git commit -m x && git push`, `(cd repo && git push)`, `gh pr create --fill`, `glab mr create`.
+- [ ] `isShip` does not match: `git pushd`, `echo git push`, `git stash push`, `gh pr view`.
+- [ ] Each row of the `shipCheck` table has a test on the fake host.
+- [ ] An `ask` whose signal aborts while it waits leaves no open question, and the push is refused, both when the host drops the call and when the plugin stops.
+- [ ] Every refusal names the reason, the tree prefix where there is one, and the one action that fixes it. Each is snapshot-tested.
+- [ ] A passing receipt on the working tree with uncommitted changes, and none on `HEAD^{tree}`: refused with the commit-or-remove message.
+- [ ] A passing receipt on `HEAD^{tree}` with a clean working tree: allowed.
+- [ ] Through `startOnFake()`: a quest with no edit, asked to push a branch whose `HEAD^{tree}` has no receipt, is refused. The Conductor's own passing run of the check then lets the same push through.
+- [ ] A passing receipt on the old `HEAD^{tree}`, then `git commit -am x && git push`: refused with the commit-first message. So is `git pull --rebase && git push`. `git push && git status` is allowed.
+- [ ] Only a failing receipt on `HEAD^{tree}`: the guard asks with the tail's last line. A failing and a passing receipt on it: allowed. Yes lets the push run and writes `confirmed`, no refuses it and writes `declined`.
+- [ ] A `git push` whose `call.cwd` is another worktree with a different `HEAD^{tree}`: refused.
+- [ ] A ship command by an agent other than the Conductor is not checked.
+- [ ] A failed `headTree` refuses with git's reason, snapshot-tested. A failed `treeHash`, with a passing receipt on the head tree, lets the push through.
+- [ ] A ship command that exits 0 dispatches `shipped` with the tree it pushed, and each ship command writes one `ship` row with its verdict.
+- [ ] Through `startOnFake()`: a quest at `ready`, a user prompt, then the Conductor's push that exits 0 takes `ready -shipped-> done` in that same quest. The trace has one `done` row, with outcome `shipped`, and no new `start` row.
+
+## Depends on
+- #16 feat(gate): receipts — resolve the check, witness runs, run once if none matches
+- #15 feat(graph): effect runner — map host hooks to events and run effects
+- #14 feat(observability): events.jsonl — one row per transition
+
+Part of #1.
+'''

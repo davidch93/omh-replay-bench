@@ -1,0 +1,141 @@
+key = "omh-40"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "607d412e6d72c1e5a135094b991c5d9540d006c9"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(paths): find the common dir on a git older than 2.31"
+
+[[commits]]
+oid = "62e416edc1a4be3fa7f18f88eabc053b73770239"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(state): cap every list that grows with the work"
+
+[[commits]]
+oid = "358f246a85ced04503761f7261b0c9fb0ad841cf"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(store): set aside a run file it cannot read"
+
+[[commits]]
+oid = "1c42ac48ab4ba51fad46a43acd441a69bb3ea08b"
+source = "maintainer"
+kind = "defect-fix"
+note = "feat(config): riskPaths adds to the built-in risk paths"
+
+[[commits]]
+oid = "6c82c383627d869923c65e71ca246735bb06b3ab"
+source = "maintainer"
+kind = "cleanup"
+note = "refactor(state): keep the review caps in QUEST_LIMITS"
+
+[[commits]]
+oid = "9620c225324988281f3015fba5b2a880b1bf7f8e"
+source = "maintainer"
+kind = "defect-fix"
+note = "test: drop two tests that cannot fail, and read git's reason in any locale"
+
+[[commits]]
+oid = "21f756ec636e1a4603a4372d9c4399e278eaecbf"
+source = "maintainer"
+kind = "cleanup"
+note = "docs(architecture): name the git command paths.ts runs"
+
+[[commits]]
+oid = "0e4032aa434feffbbdf370303e03ba5a03fe97ce"
+source = "maintainer"
+kind = "defect-fix"
+note = "test: keep a test's git in its temp repo when bun test runs from a hook"
+
+[[defects]]
+id = "D1"
+statement = "The store reads any error on a run file, not only a missing one, as \"no quest\". A file it cannot read for a moment, such as one whose permissions are wrong, is treated as absent, and the next save replaces it, so the session's quest is lost with no backup."
+where = ["packages/core/src/runtime/store.ts:63", "packages/core/src/runtime/store.ts:38"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["358f246a85ce"]
+evidence = "Run at the reviewed head: with the file's mode set to 0, load returned undefined, and the next save overwrote the original with no .bak beside it. The fix tells a missing file from an unreadable one and sets the second aside."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "Several lists in the quest state have no cap: receipts, guard flags, the text and anchors of what a Scout found, and the usage totals kept by session. The state is parsed, written and fsynced whole at each save, and a new quest carries receipts and totals over, so a long session's file only grows."
+where = ["packages/core/src/graph/quest.ts:114", "packages/core/src/graph/quest.ts:115", "packages/core/src/graph/quest.ts:124", "packages/core/src/graph/quest.ts:135"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["62e416edc1a4"]
+evidence = "Run at the reviewed head: a state with 5,000 receipts and 5,000 flags parses. The fix caps each list."
+ambiguous = true
+ambiguity = "The ask gives some fields a cap and these none, and it asks for receipts and totals to carry over."
+
+[[defects]]
+id = "D3"
+statement = "Setting riskPaths replaces the built-in risk paths instead of adding to them, so a project that names one path of its own silently loses auth, migrations, infra and payments."
+where = ["packages/core/src/config.ts:34", "packages/core/src/config.ts:49"]
+class = "design-premise"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["1c42ac48ab4b"]
+evidence = "The fix makes the option add to the built-in list."
+ambiguous = true
+ambiguity = "The ask gives the list as the option's default, which a set option replaces."
+
+[[defects]]
+id = "D4"
+statement = "The test that a temp file left by a crash changes nothing plants a name no save ever picks, since temp names are random, so it cannot fail for the fault it describes."
+where = ["packages/core/src/runtime/store.test.ts:84"]
+class = "vacuous-test"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["9620c2253249"]
+evidence = "Run at the reviewed head: with the store changed to one fixed temp name, every test of the file still passes."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D5"
+statement = "omhDir asks git for `--path-format=absolute`. A git older than 2.31 does not know the option, echoes it back and still exits 0, so the directory it returns is wrong."
+where = ["packages/core/src/paths.ts:14"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "external"
+origin = "introduced"
+fixed_by = ["607d412e6d72"]
+evidence = "The fix resolves the path itself. Finding it takes knowing how an old git treats an unknown rev-parse option."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D6"
+statement = "The test for a directory outside any repo looks for git's English message, so it fails on a machine whose git is translated."
+where = ["packages/core/src/paths.test.ts:51"]
+class = "vacuous-test"
+severity = "low"
+detectable_from = "external"
+origin = "introduced"
+fixed_by = ["9620c2253249"]
+evidence = "The fix compares with what git says in the same directory."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D7"
+statement = "The tests' git commands inherit GIT_DIR. Run from a git hook, they act on the repo being committed to, not on the temp repo."
+where = ["packages/core/src/paths.test.ts:17"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "runtime"
+origin = "introduced"
+fixed_by = ["0e4032aa434f"]
+evidence = "Found by running the tests from a hook. The fix clears the repo variables for each test's git."
+ambiguous = false
+ambiguity = ""

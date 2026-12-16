@@ -1,0 +1,104 @@
+key = "omh-40"
+repo = "davidch93/omh"
+head_ref = "feat/10-quest-state"
+base_ref = "main"
+pre_review_head = "10009ed2bbaa3302bf4af1ecc086a44ca1c2b332"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "3cab6b5b321ad49f1bd794d88d6b296b451860b5"
+
+# Issue #10 as it stood at the PR's first commit, 2026-12-13T10:24:43Z.
+[[quests]]
+id = "issue-10"
+ask = '''
+# feat(state): QuestState, config schema and run store
+
+## Context
+One typed state object per session is the graph's memory. It is saved at every transition, so a quest resumes after a restart and the bench can replay it. Config is the other input every module reads. Both are Zod schemas, validated at the boundary. Review change 6 (#1) applies: the location comes from git-common-dir, writes are atomic, and the schema is versioned.
+
+## Scope
+**`packages/core/src/graph/types.ts`** (node names only; the edges come in #12):
+`Node = "plan" | "build" | "verify" | "diagnose" | "ready" | "ask" | "done"`
+
+**`packages/core/src/graph/quest.ts`**: the Zod schema and its inferred types. It sits in the pure kernel beside `Node`, because each refers to the other.
+```ts
+QuestState = {
+  v: 1,                               // schema version; bump it with a migration
+  session: string, quest: number,     // quest goes up by one after each `done`
+  ask: string,                        // the quest's first user prompt, verbatim
+  followUps: string[],                // later prompts in the same quest, verbatim (≤ 5, each ≤ 1,000 chars)
+  depth: "direct" | "standard" | "deep",
+  node: Node,
+  startTree: string,                  // tree hash when the quest started
+  readyTree?: string,
+  plan?: { file: string, inTree: boolean, steps: { text: string, accept?: string, done: boolean }[],
+          approved: boolean, stops: number },   // stops: verify→build step loops, bounded by config
+  outcome?: "shipped" | "no-change" | "abandoned" | "ready" | "replanned",
+  receipts: Receipt[],                // { command, exit, tree, tail (≤ 4 KB), ms, at, by: "agent" | "omh", callId? } (callId: an agent run's ToolCall.id, #4)
+  flags: GuardFlag[],                 // { kind, path?, detail }
+  reviews: Review[],                  // { tree, verdict: "ship" | "fix" | "error", defects: Defect[] }, ≤ review.maxPerQuest
+  forceReview: boolean,               // set by /review
+  nudged: boolean,                    // plan nudge already shown
+  attempts: { fix: number, diagnosed: boolean, lastFailure?: string },  // reset on every green
+  found: { text: string, anchors: string[] }[],   // Scout conclusions, the last 10 (written by the Scouts issue)
+  budget: { tokens: number, usd: number, ms: number, warned: boolean, extended: number,
+            seen: Record<string, { tokens: number, usd: number }> },   // seen: the last usage total booked per session (#26)
+  stats: { startedAt: number, toolCalls: number, editCalls: number, firstEditAt?: number, inputTokens: number[] /* ≤ 500 samples */ },
+  pending?: { kind: "escalation" | "budget" | "unverified-ship" | "unreviewed-ship", question: string },
+}
+Defect = { path: string, line: number, severity: "blocking" | "minor", why: string }
+```
+
+**`packages/core/src/config.ts`**: the plugin options and their defaults.
+```ts
+{
+  check?: string, checkMatch?: string,        // explicit check command, or a regex for wrapper scripts
+  checkTimeoutMs: 600_000,                     // ≤ 2_147_483_647, as is every timeout option (below)
+  base?: string,                               // diff base; default: merge-base with origin/<default branch>
+  small: { files: 3, lines: 100 },
+  riskPaths: ["**/auth/**", "**/migrations/**", "**/infra/**", "**/payments/**"],
+  fix: { maxRounds: 3 },
+  review: { maxPerQuest: 2 },
+  nudge: { files: 8, dirs: 2 },                // plan nudge: more than 8 files across ≥ 2 top-level dirs
+  plan: { maxStopsPerStep: 3 },                // bounds the step loop if the Conductor never ticks
+  critic: { model?: string, timeoutMs: 360_000 },
+  scout: { model?: string },
+  budget: { tokens: 2_000_000, usd: 20, minutes: 120 },   // placeholders: tune from the trace in M3
+  mask: { minChars: 2000, minAgeTurns: 10, batchTurns: 20 },
+  ship: { patterns: [] },                                  // extra ship commands on top of the built-ins
+  guards: { testGlobs: [], gateFiles: [] },                // extra patterns on top of the built-ins
+  flags: { escalate: true, critic: true, mask: true, card: true, budget: true },
+}
+```
+Every timeout option, `checkTimeoutMs` and `critic.timeoutMs`, is a whole number of milliseconds from 1 to 2,147,483,647 (2³¹ − 1, about 24.8 days). A JS timer given a longer delay fires after 1 ms: Bun 1.4.5 prints `TimeoutOverflowWarning … Timeout duration was set to 1`. `proc.ts` clamps its own timer, but other code passes these values on raw. #16 returns `checkTimeoutMs` from `onToolBefore`, and the adapter (#9) writes it into the host's shell call as its timeout (#5, PR #37). `critic.timeoutMs` becomes the Critic's `timeoutMs` in `createHelper`, which the adapter enforces (#9, #20). If either is timed with a JS timer, a larger value would end the run at once. The Conductor's check would then move to the background with no receipt, and OMH would run it a second time. So `parseConfig` refuses a larger value, and the error names the key.
+
+In the budget, tokens means non-cached input plus output. Cache reads count only in USD. The host reports usage as each session's running totals (#4): `input` includes cache writes and `output` includes reasoning.
+
+In `packages/core/src/plugin.ts`, `start(host, options)` parses the options with `parseConfig` and passes the result as `config`, a new field of `ModuleContext` in `packages/core/src/runtime/module.ts`.
+
+**`packages/core/src/paths.ts`**: `omhDir(cwd)` returns `$(git rev-parse --path-format=absolute --git-common-dir)/omh/`, which also works in linked worktrees, where `.git` is a file. The store and the trace (#14) both live there.
+
+**`packages/core/src/runtime/store.ts`**: the run store. It sits beside the runner, and nothing outside `runtime/` imports it (#2).
+- `createStore(dir)` keeps one file per session in `<dir>/runs/`. #15 passes `omhDir()`; tests pass a temp dir.
+- `load(session)` returns the state or `undefined`. A file with an unknown `v` is renamed to `*.v<N>.bak` and a fresh state starts. `load` never throws.
+- `save(state)` writes a temp file in the same directory, fsyncs it, then renames it over the old file.
+
+**`newQuest(prev, ask, tree)`**, in `graph/quest.ts` because it is pure: increments `quest` and resets everything except `session`, `receipts` and `budget.seen`. Receipts are keyed by tree, so they stay valid. `budget.seen` keeps the next quest from booking what earlier quests spent, because usage arrives as session totals.
+
+## Acceptance criteria
+- [ ] The schemas parse a full example state. They reject unknown nodes, negative counts, and tails over 4 KB.
+- [ ] Round trip in a temp dir: `save` then `load` gives a deep-equal state.
+- [ ] Linked worktrees: `omhDir()` returns the same directory from both worktrees of one repo.
+- [ ] Atomic write: a simulated crash between the write and the rename leaves the previous file intact.
+- [ ] An unknown `v` gives a fresh state plus a `.bak` file, and does not throw.
+- [ ] `parseConfig({})` returns the defaults above. An invalid option produces one readable error that names the key.
+- [ ] `parseConfig` refuses a timeout option over 2,147,483,647 ms, or one that is not a positive whole number, and the error names the key.
+
+## Depends on
+- #2 chore: scaffold the v0 workspace (Bun, TypeScript, Biome, boundary test, one check command, CI)
+
+Part of #1.
+'''

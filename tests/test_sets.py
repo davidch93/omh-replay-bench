@@ -1,6 +1,7 @@
 """`bench sets`: the checks and counts `sets check` prints and what `sets list` names, over sets seeded through the
 store's set writer; that writer's rules for a write onto a set that exists; and what `sets import` makes of a corpus,
-and refuses. Every kit and corpus here is synthetic, built around a real clone (see `conftest.py`)."""
+and refuses. Every kit and corpus here is synthetic, built around a real clone (see `conftest.py`), but for the last
+test's: the corpora this repo holds."""
 
 import json
 import tomllib
@@ -9,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from replay_bench import cli
-from replay_bench.adapters import store
+from replay_bench.adapters import corpus, store
+from replay_bench.domain import checks, parse
 
 from support import MAINTAINER_ONLY, Kit, Repo, bench, edit_json, files_under, git, seed_set, snapshot
 
@@ -401,3 +403,16 @@ def test_a_corpus_whose_repo_has_no_clone_here_is_not_imported(
 
     assert "no clone of gadgets under the config's [fields] roots" in caplog.text
     assert files_under(data_root) == {}
+
+
+CORPORA = sorted((Path(__file__).parents[1] / "corpus").iterdir())
+
+
+@pytest.mark.parametrize("source", CORPORA, ids=lambda path: path.name)
+def test_each_corpus_in_this_repo_parses_and_its_files_agree(source: Path) -> None:
+    parse.parse_corpus_info(store.load_toml(source / "set.toml"), source / "set.toml")
+    for directory in (source / "items").iterdir():
+        item_file, labels_file = directory / corpus.ITEM_FILE, directory / corpus.LABELS_FILE
+        item = parse.parse_item(store.load_toml(item_file), item_file)
+        labels = parse.parse_labels(store.load_toml(labels_file), labels_file)
+        assert checks.check_item(directory.name, item, labels) == []

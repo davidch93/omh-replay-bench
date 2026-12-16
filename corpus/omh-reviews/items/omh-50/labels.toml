@@ -1,0 +1,122 @@
+key = "omh-50"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "75314da9368e29c32c6cde10e7a018587ee06461"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): the index copy keeps the real index's mtime"
+
+[[commits]]
+oid = "d6fb050b7e86d5a69a268ca6748827d935b18d8e"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): config set through the environment still reaches git"
+
+[[commits]]
+oid = "bf2a5c52b0d4a4712a294e25d3b37673b9c2eab4"
+source = "maintainer"
+kind = "defect-fix"
+note = "feat(gate): every git read takes a signal, and a killed git is a failure"
+
+[[commits]]
+oid = "2b35cb2b61509f789cab26950d41509138db3786"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): the index copy asks no file-system monitor"
+
+[[commits]]
+oid = "064117efa65f81200d09a9263f2ca6c0cc58e038"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): settings in the environment never change a diff"
+
+[[commits]]
+oid = "6dd6166308737c9b22d98d146afc05053abc38a7"
+source = "maintainer"
+kind = "scope"
+note = "refactor(gate): drop baseRef and the base option, which nothing in v0 reads"
+
+[[commits]]
+oid = "3884bea1693ab29b239d197a638ae2e58c674824"
+source = "maintainer"
+kind = "cleanup"
+note = "test(gate): paths and topLevel tests use the shared repo helper and a temp link"
+
+[[defects]]
+id = "D1"
+statement = "baseRef takes any failed git command for \"no such branch\". A git that was killed, timed out or ran outside a repo moves it on to the next branch and at last to HEAD or the empty tree, and it answers ok, so a diff is measured against the wrong base with no sign of it."
+where = ["packages/core/src/git.ts:145", "packages/core/src/git.ts:151"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["bf2a5c52b0d4"]
+evidence = "Run at the reviewed head outside any repo: it answered ok with the empty tree."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "None of the git reads takes a signal, so a hash of a large tree cannot be stopped when the plugin reloads or the user interrupts."
+where = ["packages/core/src/git.ts:88", "packages/core/src/git.ts:141"]
+class = "design-premise"
+severity = "medium"
+detectable_from = "tree"
+origin = "introduced"
+fixed_by = ["bf2a5c52b0d4"]
+evidence = "Rule 6 of AGENTS.md has long work take `ctx.signal`. The fix gives every read one."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D3"
+statement = "The copy of the index gets a new modification time, so git no longer rereads a file that changed right after the index was written. An edit that keeps a file's size can then hash as no change."
+where = ["packages/core/src/git.ts:100"]
+class = "behaviour"
+severity = "high"
+detectable_from = "runtime"
+origin = "introduced"
+fixed_by = ["75314da9368e"]
+evidence = "Found by running it: the fault needs an edit within the index's timestamp. The fix keeps the real index's time."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D4"
+statement = "Clearing GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT drops config set through the environment, such as safe.directory in a container, and git then refuses the repo."
+where = ["packages/core/src/git.ts:21", "packages/core/src/git.ts:22"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "external"
+origin = "introduced"
+fixed_by = ["d6fb050b7e86"]
+evidence = "Finding it takes knowing what is set that way in the field."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D5"
+statement = "With core.fsmonitor on, each hash of the copied index starts or asks a file-system monitor for a temp index."
+where = ["packages/core/src/git.ts:103"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "runtime"
+origin = "introduced"
+fixed_by = ["2b35cb2b6150"]
+evidence = "Found by running it with a monitor on. The fix turns it off for the copy."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D6"
+statement = "Settings in the environment change a diff or break it: GIT_DIFF_OPTS sets its context, and the GIT_*_PATHSPECS variables clash with --literal-pathspecs."
+where = ["packages/core/src/git.ts:163", "packages/core/src/git.ts:181"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "external"
+origin = "introduced"
+fixed_by = ["064117efa65f"]
+evidence = "The fix clears them. Finding it takes knowing that git reads them."
+ambiguous = false
+ambiguity = ""

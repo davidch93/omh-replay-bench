@@ -1,0 +1,91 @@
+key = "omh-63"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "8a05fdf18ab6fb306e461a2351015a0e02191863"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): a check that never finished before a push is not called a failure"
+
+[[commits]]
+oid = "6f4ce8ecbc68eea5f7c329a21080a5110c2769cb"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(verify): a pass from before the stop is quiet, whoever ran the check"
+
+[[commits]]
+oid = "e70e6ab1de140d7674b4f4398eaa9a8d85b22760"
+source = "maintainer"
+kind = "defect-fix"
+note = "docs(trace): a ship row's reason can hold the end of the check's output"
+
+[[commits]]
+oid = "58b04b27f2b2c1750dd712c92d033a8f9379abe0"
+source = "maintainer"
+kind = "mixed"
+note = "test(gate): drop cases that another one covers, and say who runs the check now"
+
+[[defects]]
+id = "D1"
+statement = "A check that timed out before a push is reported as one that fails. The Conductor is sent to fix a failure the output does not hold, when the check never finished."
+where = ["packages/core/src/gate/ship-check.ts:64", "packages/core/src/gate/ship.ts:150"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["8a05fdf18ab6"]
+evidence = "Run at the reviewed head with a receipt of no exit code: \"and it fails. Fix it\"."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "The test that every label is one line leaves out the `verifying` notice when its renderer returns nothing, so it would pass without ever checking that label."
+where = ["packages/core/src/verify/notices.test.ts:364"]
+class = "vacuous-test"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["58b04b27f2b2"]
+evidence = "The fix puts the notice in the list as it is, so nothing in its place fails the test."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D3"
+statement = "Only a pass from the Conductor's own run is quiet. OMH now runs the check at a push too, and the stop after it continues the run with \"Push or open a PR if the user asked for one\". The Conductor reads that as the user's message, right after the user said not to push."
+where = ["packages/core/src/verify/notices.ts:53"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["6f4ce8ecbc68"]
+evidence = "The fix goes by whether the user waited for the run, not by who ran it."
+ambiguous = true
+ambiguity = "The ask says that a pass from OMH's own run still continues the run."
+
+[[defects]]
+id = "D4"
+statement = "The ship row's `reason` is documented as the sentence the reader saw. Since this change it can also hold the last lines of the check's output."
+where = ["packages/core/src/trace.ts:176"]
+class = "false-claim"
+severity = "low"
+detectable_from = "tree"
+origin = "introduced"
+fixed_by = ["e70e6ab1de14"]
+evidence = "The comment is in a file the diff does not touch."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D5"
+statement = "Two test comments still say that the run of the check before a push is the Conductor's to make. OMH makes it now."
+where = ["packages/core/src/gate/ship-check.test.ts:172", "packages/core/src/gate/ship-check.test.ts:263"]
+class = "false-claim"
+severity = "low"
+detectable_from = "tree"
+origin = "introduced"
+fixed_by = ["58b04b27f2b2"]
+evidence = "Both comments are on lines the diff does not touch."
+ambiguous = false
+ambiguity = ""
