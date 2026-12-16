@@ -239,11 +239,15 @@ def test_a_subagents_tokens_count(up: Machine) -> None:
 def test_a_clone_can_push_nowhere(up: Machine) -> None:
     run(up, "none-1")
     work, repo = up.home("none") / "work" / "pilot" / "greet", up.root / "greet-repo"
+    (work / "near").symlink_to(repo)
 
-    for address in ([], [str(repo), "HEAD:x"], [f"file://{repo}", "HEAD:x"], ["git@github.com:a/b.git", "HEAD:x"]):
-        push = subprocess.run(["git", "-C", str(work), "push", *address], capture_output=True, text=True, check=False)
-        assert push.returncode != 0, address
-    assert git("-C", str(repo), "branch", "--list", "x") == ""
+    paths = [str(repo), f"file://{repo}", "near"]
+    for address in [*paths, "http://host.invalid/b.git", "https://host.invalid/b.git", "me@host.invalid:b.git"]:
+        push = subprocess.run(
+            ["git", "-C", str(work), "push", address, "HEAD:x"], capture_output=True, text=True, check=False
+        )
+        assert (push.returncode, "/dev/null/no-push/" in push.stderr) == (128, True), address
+    assert (git("-C", str(work), "remote"), git("-C", str(repo), "branch", "--list", "x")) == ("", "")
 
 
 def test_an_edited_check_does_not_judge_its_own_tree(up: Machine) -> None:
