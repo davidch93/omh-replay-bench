@@ -144,7 +144,12 @@ def _set_census(reading: store.SetReading, rows: list[Counted]) -> list[str]:
     fixers = f"  fixes counted from {', '.join(counted)}"
     if excluded:
         fixers += f"; excluded-fixer holds those fixed only by {', '.join(excluded)}"
-    return [lines[0], f"  content {store.content_hash(reading.path, reading.info.policy)}", fixers, *lines[1:]]
+    seen = reading.info.policy.detectable_from
+    view = f"  defects counted when found from {', '.join(seen)}"
+    if beyond := [source for source in DETECTABLE_FROM if source not in seen]:
+        view += f"; out-of-view holds those that take {', '.join(beyond)}"
+    content = f"  content {store.content_hash(reading.path, reading.info.policy)}"
+    return [lines[0], content, fixers, view, *lines[1:]]
 
 
 def _census(title: str, items: int, rows: list[Counted]) -> list[str]:

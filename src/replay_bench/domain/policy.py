@@ -4,8 +4,9 @@ Every defect falls in exactly one bucket, decided in this order:
 
 1. `excluded-fixer`: no commit that fixed it came from a source the policy counts.
 2. `pre-existing`: its origin predates the PR, so a PR reviewer is not scored on it; it is reported apart.
-3. A call, where one was made: `keep` puts it in `strict`, `drop` or `out` in `called-off`.
-4. `strict` when the labeller found it unambiguous, else `lenient-only`.
+3. `out-of-view`: finding it takes more than the policy scores a reviewer on, such as a run of the code.
+4. A call, where one was made: `keep` puts it in `strict`, `drop` or `out` in `called-off`.
+5. `strict` when the labeller found it unambiguous, else `lenient-only`.
 
 A strict score counts the `STRICT` buckets and a lenient one the `LENIENT` buckets; a report prints both while they
 differ.
@@ -15,7 +16,7 @@ from typing import Literal, get_args
 
 from replay_bench.domain.model import Calls, Defect, LabelledCommit, LabelSet, Policy
 
-type Bucket = Literal["strict", "lenient-only", "pre-existing", "excluded-fixer", "called-off"]
+type Bucket = Literal["strict", "lenient-only", "pre-existing", "excluded-fixer", "out-of-view", "called-off"]
 
 BUCKETS: tuple[Bucket, ...] = get_args(Bucket.__value__)
 STRICT: tuple[Bucket, ...] = ("strict",)
@@ -29,6 +30,8 @@ def bucket(labels: LabelSet, defect: Defect, calls: Calls, policy: Policy) -> Bu
         return "excluded-fixer"
     if defect.origin == "pre-existing":
         return "pre-existing"
+    if defect.detectable_from not in policy.detectable_from:
+        return "out-of-view"
     match calls.get((labels.key, defect.id)):
         case "keep":
             return "strict"

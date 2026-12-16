@@ -98,7 +98,7 @@ def test_a_policy_edit_moves_the_content_hash(first: Kit, data_root: Path, capsy
     before = content_line(capsys)
     set_file = data_root / "sets" / "first" / "set.toml"
     text = set_file.read_text(encoding="utf-8")
-    set_file.write_text(text[: text.index("fixer_sources")] + 'fixer_sources = ["maintainer"]\n', encoding="utf-8")
+    set_file.write_text(text.replace('["maintainer", "omh-qa"]', '["maintainer"]'), encoding="utf-8")
 
     bench("sets", "check", "first")
 
@@ -136,10 +136,10 @@ def test_sets_check_counts_each_set_under_its_own_policy(
     lines = capsys.readouterr().out.splitlines()
     assert {
         "set first: 1 items, 2 defects, 1 ambiguous, 1 called",
-        "  buckets: strict 1, lenient-only 0, pre-existing 0, excluded-fixer 0, called-off 1",
+        "  buckets: strict 1, lenient-only 0, pre-existing 0, excluded-fixer 0, out-of-view 0, called-off 1",
         "set second: 1 items, 4 defects, 1 ambiguous, 0 called",
         "  fixes counted from maintainer; excluded-fixer holds those fixed only by omh-qa",
-        "  buckets: strict 1, lenient-only 1, pre-existing 1, excluded-fixer 1, called-off 0",
+        "  buckets: strict 1, lenient-only 1, pre-existing 1, excluded-fixer 1, out-of-view 0, called-off 0",
         "together: 2 sets: 2 items, 6 defects, 2 ambiguous, 1 called",
         "  strict 2, lenient 3",
         "problems: none",

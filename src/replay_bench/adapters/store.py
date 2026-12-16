@@ -1133,7 +1133,8 @@ def _render_set_info(info: SetInfo) -> str:
 
 
 def _render_policy(policy: Policy) -> str:
-    return f"[policy]\nfixer_sources = [{', '.join(map(_toml_string, policy.fixer_sources))}]\n"
+    lists = {"fixer_sources": policy.fixer_sources, "detectable_from": policy.detectable_from}
+    return "[policy]\n" + "".join(f"{key} = [{', '.join(map(_toml_string, held))}]\n" for key, held in lists.items())
 
 
 def _render_calls(calls: Calls) -> str:

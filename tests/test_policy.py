@@ -1,5 +1,5 @@
-"""`domain.policy`: the bucket each labelled defect falls in, in the order the module states, under two policies:
-every fixer source counted, or only the maintainer's."""
+"""`domain.policy`: the bucket each labelled defect falls in, in the order the module states, under three policies:
+every fixer source counted, only the maintainer's, or only the maintainer's on what the diff shows."""
 
 import dataclasses
 from typing import Any
@@ -13,8 +13,9 @@ QA_OID = "b" * 40
 TWIN_OID = "a" * 12 + "c" * 28
 """Shares its first 12 characters with `MAINTAINER_OID`, so that abbreviation names two commits."""
 
-EVERY_FIXER = model.Policy(fixer_sources=("maintainer", "omh-qa"))
-MAINTAINER_ONLY = model.Policy(fixer_sources=("maintainer",))
+EVERY_FIXER = model.Policy(fixer_sources=("maintainer", "omh-qa"), detectable_from=model.DETECTABLE_FROM)
+MAINTAINER_ONLY = model.Policy(fixer_sources=("maintainer",), detectable_from=model.DETECTABLE_FROM)
+DIFF_ONLY = model.Policy(fixer_sources=("maintainer",), detectable_from=("diff",))
 
 DEFECT = model.Defect(
     id="D1",
@@ -61,6 +62,10 @@ LABELS = labels((MAINTAINER_OID, "maintainer"), (QA_OID, "omh-qa"))
         ({"fixed_by": (QA_OID[:12],)}, None, EVERY_FIXER, "strict"),
         ({"fixed_by": (QA_OID[:12], MAINTAINER_OID[:12])}, None, MAINTAINER_ONLY, "strict"),
         ({"fixed_by": ("f" * 12,)}, None, EVERY_FIXER, "excluded-fixer"),
+        ({}, None, DIFF_ONLY, "strict"),
+        ({"detectable_from": "tree"}, None, DIFF_ONLY, "out-of-view"),
+        ({"detectable_from": "tree", "ambiguous": True}, "keep", DIFF_ONLY, "out-of-view"),
+        ({"detectable_from": "tree", "origin": "pre-existing"}, None, DIFF_ONLY, "pre-existing"),
     ],
     ids=[
         "unambiguous",
@@ -76,6 +81,10 @@ LABELS = labels((MAINTAINER_OID, "maintainer"), (QA_OID, "omh-qa"))
         "every-source-counted",
         "one-counted-fixer-is-enough",
         "a-fixer-no-commit-holds",
+        "in-the-policys-view",
+        "out-of-its-view",
+        "out-of-its-view-called-keep",
+        "the-origin-decides-before-the-view",
     ],
 )
 def test_a_defect_falls_in_the_bucket_its_policy_and_call_give(
