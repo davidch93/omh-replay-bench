@@ -114,7 +114,7 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
     title, state = flags["--title"], Path(os.environ["XDG_STATE_HOME"])
     key = title.rsplit("/", 1)[1]
     call = {"argv": argv, "cwd": str(Path.cwd()), "password": bool(os.environ.get("OPENCODE_PASSWORD"))}
-    call |= {"token": TOKEN in os.environ}
+    call |= {"token": TOKEN in os.environ, "beside": sorted(path.name for path in Path.cwd().parent.iterdir())}
     with (state / "fake-runs.jsonl").open("a", encoding="utf-8") as runs:
         runs.write(json.dumps(call) + "\n")
     plan = DEFAULT_RUN | settings.get("runs", {}).get(key, {})

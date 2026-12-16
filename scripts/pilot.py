@@ -4,7 +4,7 @@
 `<arm>-<n>`, and runs on the host of that name, which `bench host up` made from a `quest` arm. Each quest starts from a
 fresh clone. Its final tree is judged here, by the repo's `./check` and then the task's hidden `accept.sh`, never by
 what the agent or OMH says of it. It ends as one line of `<data>/pilot/results.jsonl`, with its evidence in
-`<run>/<item>/` beside it. A quest that has a line is not run again.
+`<run>/<item>/` beside it. A quest that has a line is not run again, and none finds what another left.
 
 A quest that fails for a reason of the host's, such as a usage limit, says nothing of its arm: it gets no line, and the
 pilot stops there.
@@ -43,6 +43,7 @@ IMAGE = re.compile(r"\S+@sha256:[0-9a-f]{64}")
 ITEM_KEYS = {"id", "repo", "base_commit", "depth", "ask", "image", "rubric"}
 
 GIT_TIMEOUT_S = 300.0
+DOCKER_TIMEOUT_S = 60.0
 JUDGE_TIMEOUT_S = 1200
 """For `./check`, and again for `accept.sh`: a warm one takes a minute, a cold one downloads its dependencies."""
 TIMED_OUT = 124
@@ -88,6 +89,11 @@ class Side:
     """What the host signs in with, which no evidence may hold."""
     env: Mapping[str, str]
     """The host's own environment, which the agent's shell has too: the judge runs in it, `docker` included."""
+
+    @property
+    def desk(self) -> Path:
+        """Where this host's clones and judged trees are made, emptied before each quest."""
+        return self.home.path / "work" / "pilot"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -225,8 +231,7 @@ def open_side(loaded: config.Config, name: str) -> Side:
     if record.server is None or record.credential is None:
         raise PilotError(f"host {name} is not up: bench host down {name} --purge, then bench host up {record.arm}")
     env = home.env(loaded.host.env)
-    if (docker := proc.run(["docker", "version"], timeout_s=60, env=env)).returncode != 0:
-        raise PilotError(f"host {name} reaches no docker, which every check needs: {docker.stderr.strip()[-300:]}")
+    containers(env)  # every check needs docker: better to fail here than after a quest
     try:
         secret = host.secret(home, record.credential)
     except credential.CredentialError as error:
@@ -271,10 +276,16 @@ def attempt(prices: Mapping[str, Price], side: Side, run: str, item: Item, out: 
     if all(line.item != item.id for line in lines):
         prove(side, item, evidence)
     log.info("%s: %s", run, item.id)
+    running = containers(side.env)
     line = quest(prices, side, run, item, evidence)
     with (out / "results.jsonl").open("a", encoding="utf-8") as results:
         results.write(json.dumps(asdict(line)) + "\n")
     log.info("%s: %s %s in %.0fs: check %d, accept %d", run, item.id, line.ended, line.seconds, line.check, line.accept)
+    if left := [name for id, (name, _) in containers(side.env).items() if id not in running]:
+        raise PilotError(
+            f"{run}: {item.id} left {', '.join(left)} running, which the next quest would find: stop what it started "
+            "with docker rm -f, then start again"
+        )
 
 
 def fresh(evidence: Path) -> Path:
@@ -292,7 +303,7 @@ def prove(side: Side, item: Item, evidence: Path) -> None:
     """Before a task's first quest: its base exists, its `./check` runs there, whatever it says, and its `accept.sh`
     fails there."""
     log.info("%s: trying its check and its accept.sh at the base", item.id)
-    tree = side.home.path / "work" / "judged"
+    tree = side.desk / "judged"
     clone(item, tree)
     logs = evidence / "base"
     logs.mkdir()
@@ -301,13 +312,13 @@ def prove(side: Side, item: Item, evidence: Path) -> None:
 
 
 def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidence: Path) -> Line:
-    work = side.home.path / "work" / item.id
+    clear(side)
+    work, tree = side.desk / item.id, side.desk / "judged"
     clone(item, work)
     before = {session.id for session in host.sessions(side.home, side.record, work)}
     stream, streamed, seconds = run_ask(side, f"{run}/{item.id}", item.ask, work, evidence / "events.jsonl")
     sessions = [session for session in host.sessions(side.home, side.record, work) if session.id not in before]
 
-    tree = side.home.path / "work" / "judged"
     changed = final_tree(item, work, tree, evidence / "final.diff", side.secret)
     keep_omh(work / ".git" / "omh", evidence / "omh", side.secret)
     usage = sum((session.usage for session in sessions), Usage())
@@ -385,7 +396,7 @@ class Stream:
 
 def run_ask(side: Side, title: str, ask: str, work: Path, path: Path) -> tuple[Stream, proc.Streamed, float]:
     """Give `ask` to the arm's agent in `work`, until it ends or runs out of time. Returns its stream, how its process
-    ended and the seconds it took. However this ends, no session of it is left running on the host."""
+    ended and the seconds it took. However this ends, no session or container of it goes on writing to `work`."""
     streamed: proc.Streamed | None = None
     with path.open("w", encoding="utf-8") as events:
         stream = Stream(events=events, secret=side.secret, path=path)
@@ -408,10 +419,45 @@ def run_ask(side: Side, title: str, ask: str, work: Path, path: Path) -> tuple[S
         finally:
             if stream.session is not None and (streamed is None or streamed.ending != "exited"):
                 host.interrupt(side.home, side.record, stream.session, work)
-    return stream, streamed, time.monotonic() - started
+            seconds = time.monotonic() - started
+            stop_containers(side)
+    return stream, streamed, seconds
 
 
 # The trees
+
+
+def clear(side: Side) -> None:
+    """Empty the desk: the last quest's clone, and the judged tree with what `accept.sh` wrote there, are no part of
+    the next. The desk itself stays: on macOS a container can miss what is inside a directory made again within a
+    second."""
+    stop_containers(side)
+    for path in side.desk.glob("*"):
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+
+def stop_containers(side: Side) -> None:
+    """Stop the containers that run on a tree of the desk. Stopping a `docker run`, as a timeout does, leaves its
+    container up."""
+    for id, (_, mounts) in containers(side.env).items():
+        if str(side.desk) in mounts:
+            docker(side.env, "rm", "-f", id)
+
+
+def containers(env: Mapping[str, str]) -> dict[str, tuple[str, str]]:
+    """The running containers, by id: each one's name, and the paths it mounts."""
+    rows = docker(env, "ps", "--no-trunc", "--format", "{{.ID}} {{.Names}} {{.Mounts}}").splitlines()
+    return {id: (name, mounts) for id, name, mounts in (row.split(" ", 2) for row in rows)}
+
+
+def docker(env: Mapping[str, str], *args: str) -> str:
+    done = proc.run(["docker", *args], timeout_s=DOCKER_TIMEOUT_S, env=env)
+    if done.returncode != 0:
+        raise PilotError(f"docker {args[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+    return done.stdout
 
 
 def clone(item: Item, path: Path) -> None:
@@ -471,6 +517,7 @@ def judged(argv: Sequence[str], side: Side, tree: Path, path: Path) -> int:
     except proc.ProcError as error:
         if time.monotonic() - started < JUDGE_TIMEOUT_S:
             raise  # it never started
+        stop_containers(side)
         path.write_text(f"{error}\n", encoding="utf-8")
         return TIMED_OUT
     path.write_text(done.stdout + done.stderr, encoding="utf-8")

@@ -64,6 +64,8 @@ purpose, update the rule in the same commit.
 - **One file, outside the engine.** It calls the adapters and `cli/common.py`, and nothing under `src/` imports it. The
   ban on `subprocess` and `os.environ` holds there too. What the pilot shows to be worth keeping moves into `src/`.
 - **Arms differ in OMH alone.** A v0 arm's commit doesn't move until the pilot's table is posted on #5.
+- **A quest finds nothing of another's**: no clone, judged tree or running container. The dependency cache is the one
+  thing they share.
 - **Nothing of the judge's reaches an agent**: not `accept.sh`, the files beside it or the rubric, in the ask, the
   clone or the repo's history.
 - **An `accept.sh` fails at its base and passes on a solution written by hand** before it counts. It checks what the
