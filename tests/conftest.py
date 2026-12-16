@@ -74,13 +74,13 @@ def bare_repo(tmp_path_factory: pytest.TempPathFactory) -> Repo:
     work = root / "work"
     git("init", "-q", "-b", "main", str(work))
     oids: list[str] = []
-    for text in ("base\n", "head\n"):
+    for text in ("base\n", "head\n", "fix\n", "qa fix\n"):
         (work / "a.txt").write_text(text, encoding="utf-8")
         git("-C", str(work), "add", "a.txt")
         git("-C", str(work), "commit", "-q", "-m", text.strip())
         oids.append(git("-C", str(work), "rev-parse", "HEAD"))
     git("clone", "-q", "--bare", str(work), str(root / "widgets.git"))
-    return Repo(root / "widgets.git", base=oids[0], head=oids[1])
+    return Repo(root / "widgets.git", *oids)
 
 
 @pytest.fixture
@@ -91,8 +91,8 @@ def second_kit(tmp_path: Path, bare_repo: Repo, document: Load) -> Kit:
     shutil.copytree(bare_repo.path, kit.path / "repos" / "widgets.git")
     item = document("item.second-set.json") | {"pre_review_head": bare_repo.head}
     item["fetch"]["base"] = bare_repo.base
-    labels = document("labels.json") | {"key": "widgets-31"}
-    maintainer, qa = labels["commits"][0], labels["commits"][0] | {"oid": "2" * 40, "source": "omh-qa"}
+    labels = kit.labels() | {"key": "widgets-31"}
+    maintainer, qa = labels["commits"][0], labels["commits"][0] | {"oid": bare_repo.qa_fix, "source": "omh-qa"}
     labels["commits"] = [maintainer, qa]
     first = labels["defects"][0]
     labels["defects"] = [

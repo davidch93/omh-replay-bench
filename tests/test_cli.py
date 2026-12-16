@@ -10,7 +10,7 @@ from replay_bench import cli
     [
         (["--help"], ["host", "sets", "run", "match", "score", "compare", "guard"]),
         (["host", "--help"], ["up", "check", "down", "list"]),
-        (["sets", "--help"], ["list", "check"]),
+        (["sets", "--help"], ["import", "list", "check"]),
         (["match", "--help"], ["prep", "grade", "owed", "check", "adjudicate", "import", "apply", "draw", "agree"]),
     ],
     ids=["bench", "host", "sets", "match"],
@@ -30,7 +30,7 @@ def test_help_lists_every_command(
 
 @pytest.mark.parametrize(
     ("argv", "retired"),
-    [(["--help"], ["runs"]), (["sets", "--help"], ["import", "oracle-briefs"])],
+    [(["--help"], ["runs"]), (["sets", "--help"], ["oracle-briefs"])],
     ids=["bench", "sets"],
 )
 def test_help_lists_no_command_retired_with_omh_4_13(

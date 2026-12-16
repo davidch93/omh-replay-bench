@@ -1,15 +1,19 @@
-"""`bench sets`: list and check the answer keys."""
+"""`bench sets`: import, list and check the answer keys."""
 
 import argparse
 import logging
+import tempfile
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from datetime import date
+from functools import partial
+from pathlib import Path
 
-from replay_bench.adapters import git, proc, store
-from replay_bench.cli.common import Commands, Exit, Found, data_root, problem_lines
+from replay_bench.adapters import corpus, git, proc, store
+from replay_bench.cli.common import Commands, Exit, Found, data_root, load_config, problem_lines, refuse
 from replay_bench.domain import policy
-from replay_bench.domain.checks import Problem
-from replay_bench.domain.model import COMMIT_SOURCES, DEFECT_CLASSES, DETECTABLE_FROM, ORIGINS, SEVERITIES, Defect
+from replay_bench.domain.checks import Problem, check_item
+from replay_bench.domain.model import COMMIT_SOURCES, DEFECT_CLASSES, DETECTABLE_FROM, ORIGINS, SEVERITIES, Defect, Item
 from replay_bench.domain.parse import FormatError
 
 log = logging.getLogger(__name__)
@@ -26,8 +30,21 @@ CENSUS_FIELDS: tuple[tuple[str, tuple[str, ...], Callable[[Defect], str]], ...] 
 
 
 def add(commands: Commands) -> None:
-    sets = commands.add_parser("sets", help="the answer keys: list and check them")
+    sets = commands.add_parser("sets", help="the answer keys: import, list and check them")
     sets_commands = sets.add_subparsers(title="commands", metavar="<command>", required=True)
+
+    imports = sets_commands.add_parser(
+        "import",
+        help="write a set from its hand-written corpus",
+        description="Write the corpus at <source> as sets/<set-id>/ under the data root, with a bare clone of each "
+        "repo its items name, taken from your own clone under the config's [fields] roots. The corpus is checked as "
+        "`bench sets check` checks a set, and nothing is written when anything is wrong (exit 1). Importing an "
+        "unchanged corpus again writes nothing; a changed one is refused (exit 3).",
+    )
+    imports.add_argument("kind", choices=("corpus",), metavar="kind", help="what the source is: corpus")
+    imports.add_argument("source", type=Path, help="the corpus's directory, such as corpus/omh-reviews")
+    imports.add_argument("set_id", metavar="set-id", help="the new set's name")
+    imports.set_defaults(handler=_sets_import)
 
     listing = sets_commands.add_parser("list", help="list the sets and suites under the data root")
     listing.set_defaults(handler=_sets_list)
@@ -35,12 +52,41 @@ def add(commands: Commands) -> None:
     check = sets_commands.add_parser(
         "check",
         help="check sets and print their answer keys' counts",
-        description="Parse every file of each set, check that each item's pre_review_head and fetch.base are commits "
-        "in its bare clone, and print the defect counts under each set's own policy. Exit 1 if anything is wrong.",
+        description="Parse every file of each set, check that each item's commits are in its bare clone and that "
+        "neither its pre_review_head nor its ask gives a labelled fix away, and print the defect counts under each "
+        "set's own policy. Exit 1 if anything is wrong.",
     )
     check.add_argument("sets", nargs="*", metavar="set", help="a set to check; several are also checked together")
     check.add_argument("--suite", help="check every set of this suite, and the suite itself")
     check.set_defaults(handler=_sets_check)
+
+
+def _sets_import(args: argparse.Namespace) -> int:
+    if (loaded := load_config()) is None:
+        return Exit.USAGE
+    source: Path = args.source.absolute()
+    if not source.is_dir():
+        log.error("sets import: %s is not a directory", source)
+        return Exit.USAGE
+    try:
+        with tempfile.TemporaryDirectory(prefix="bench-import-") as clones:
+            read = corpus.read(source, loaded.field_roots, Path(clones))
+            problems = [found for entry in read.entries for found in check_item(entry.key, entry.item, entry.labels)]
+            problems += _commit_problems(read.entries, lambda item: Path(clones) / f"{store.repo_name(item)}.git")
+            if problems:
+                return refuse([(args.set_id, problem) for problem in problems], "sets import: nothing is written")
+            imported = store.import_set(loaded.data_root, args.set_id, read.plan, date.today())
+    except store.StoreError as error:
+        log.error("sets import: %s", error)
+        return Exit.USAGE
+    except store.SetExists as error:
+        log.error("sets import: %s", error)
+        return Exit.REFUSED
+    except (corpus.CorpusError, FormatError, proc.ProcError, OSError) as error:
+        log.error("sets import: %s", error)
+        return Exit.FOUND
+    print(f"{imported.outcome} set {args.set_id}: content {imported.content_hash}")
+    return Exit.OK
 
 
 def _sets_list(_args: argparse.Namespace) -> int:
@@ -82,7 +128,8 @@ def _sets_check(args: argparse.Namespace) -> int:
     counted: list[Counted] = []
     try:
         for reading in selection.readings:
-            found += [(reading.id, problem) for problem in _commit_problems(reading)]
+            repo_of = partial(store.repo_path, reading.path)
+            found += [(reading.id, problem) for problem in _commit_problems(reading.entries, repo_of)]
             rows = _counted(reading)
             counted += rows
             print("\n".join(_set_census(reading, rows)))
@@ -97,25 +144,33 @@ def _sets_check(args: argparse.Namespace) -> int:
     return Exit.FOUND if found else Exit.OK
 
 
-def _commit_problems(reading: store.SetReading) -> list[Problem]:
-    """Each item whose repo has no bare clone in the set, or whose commits the clone lacks.
+def _commit_problems(entries: Iterable[store.Entry], repo_of: Callable[[Item], Path]) -> list[Problem]:
+    """Each item whose repo has no bare clone where `repo_of` places it, whose commits the clone lacks, or whose
+    `pre_review_head` holds a labelled fix already, so a role would be scored on a defect that is not there.
 
     Raises:
         proc.ProcError: git cannot be started, or a lookup ran past its bound.
     """
     problems: list[Problem] = []
-    for entry in reading.entries:
-        named = {"pre_review_head": entry.item.pre_review_head, "fetch.base": entry.item.fetch_base}
-        repo = store.repo_path(reading.path, entry.item)
+    for entry in entries:
+        head = entry.item.pre_review_head
+        fixes = [commit.oid for commit in entry.labels.commits]
+        named = [("pre_review_head", head), ("fetch.base", entry.item.fetch_base), *(("the fix", oid) for oid in fixes)]
+        repo = repo_of(entry.item)
         try:
-            missing = git.missing_commits(repo, named.values())
+            missing = git.missing_commits(repo, [oid for _, oid in named])
         except git.NotARepository:
             problems.append(Problem(rule="repo-missing", where=entry.key, detail=f"no bare clone at {repo}"))
             continue
         problems += [
             Problem(rule="commit-missing", where=entry.key, detail=f"{field} {oid} is not a commit in {repo.name}")
-            for field, oid in named.items()
+            for field, oid in named
             if oid in missing
+        ]
+        problems += [
+            Problem(rule="fix-in-head", where=entry.key, detail=f"pre_review_head {head} already holds the fix {oid}")
+            for oid in fixes
+            if not {head, oid} & set(missing) and git.contains(repo, head, oid)
         ]
     return problems
 
