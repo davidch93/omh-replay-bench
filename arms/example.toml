@@ -20,6 +20,16 @@ opencode = "2.5.1"
 # form, so no TOML dates or times. It cannot hold `plugin` or `plugins`: OMH's entry comes from [omh].
 # [host.overlay]
 # share = "disabled"
+# Neither OpenCode nor OMH v0 serves an agent named for the role, so an arm defines it here. `system` is its prompt,
+# which must ask for the reply the role parses. OpenCode drops a key it does not know, `prompt` included, so read what
+# `bench host check` says the agent is served with.
+# [host.overlay.agents.reviewer]
+# mode = "primary"
+# system = "Review the change. End with a fenced JSON list of {path, line, severity, message}."
+# permissions = [
+#   { action = "*", resource = "*", effect = "deny" },
+#   { action = "read", resource = "*", effect = "allow" },
+# ]
 
 # Optional: leave the whole [omh] table out, options too, to run OpenCode alone. The host then loads no plugin, and
 # every other fact here is checked as for any arm.

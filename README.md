@@ -41,7 +41,8 @@ uv run bench --help
 `$XDG_CONFIG_HOME/omh-replay-bench/` replaces `~/.config/omh-replay-bench/` when that variable is set.
 
 Every command is built: `bench guard <path>…`, `bench host`, `bench sets`, `bench run`, `bench match`, `bench score`
-and `bench compare`. The walkthrough of one replay end to end lands with the v0 corpus's set import (#2).
+and `bench compare`. One replay end to end: [import a set](#answer-keys), bring an arm's [host](#hosts) up,
+[run](#running-an-arm) the arm, then [grade, score and compare](#runs-rounds-and-scores) its runs.
 
 ## Hosts
 
@@ -124,16 +125,37 @@ A set is one answer key, under `sets/<set>/` in the data root: `set.toml` (its p
 `calls.toml` (the maintainer's calls on ambiguous defects, edited in place), `items/<key>/` and `repos/<name>.git`. A
 suite, `suites/<suite>.toml`, lists sets to read together as `sets = ["first", "second"]`.
 
-A set is written whole by its import, and importing an unchanged source again writes nothing. The import of the v0
-corpus lands with #2.
-
 ```sh
+uv run bench sets import corpus corpus/omh-reviews omh-reviews
 uv run bench sets list
-uv run bench sets check first second                         # or: --suite <suite>
+uv run bench sets check omh-reviews                          # several sets, or: --suite <suite>
 ```
 
-`bench sets check` parses every file, checks that each item's commits are in its bare clone, and prints the defect
-counts under each set's own policy: strict, lenient, and the bucket each defect falls in.
+`bench sets import` writes a set from its hand-written corpus, `corpus/<set>/` in this repo, with a bare clone of each
+repo its items name. It clones the items' base branch, and nothing else, from your own clone of the repo under the
+config's `[fields] roots`, so pull that first. Importing an unchanged corpus again writes nothing, and a changed one is
+refused: runs name the answer key they were scored on, so a changed key is a new set. Until a run has used a set, you
+can delete it and import it again.
+
+`bench sets check` parses every file, checks that each item's commits are in its bare clone and that neither its
+reviewed head nor its ask gives a labelled fix away, and prints the defect counts under each set's own policy: strict,
+lenient, and the bucket each defect falls in. The import makes the same checks before it writes.
+
+### The `omh-reviews` corpus
+
+Each item is one of omh's own pull requests as it stood before its first review, and its answer key is what the commits
+after that review fixed. To add one, copy an item's directory and hold it to these rules:
+
+- **`pre_review_head`** is the last commit before the review's first fix. Find it in the commits and their author dates:
+  a review pushes its fixes first and posts its comment after. `fetch.base` is the parent of the PR's first commit.
+- **The ask** is the body of the issue the PR closes, as it stood at the PR's first commit. Later edits fold in what the
+  review found; GitHub's GraphQL `userContentEdits` gives each past body.
+- **`labels.toml`** lists every commit after `pre_review_head`, and one defect for each finding they fix. The defect must
+  be in the tree at `pre_review_head`: a fix of what the review itself added is no defect of the item.
+- **`detectable_from`** is the least a reviewer must see to find the defect. The set's policy counts `diff` alone; the
+  rest fall in the `out-of-view` bucket, which no score counts.
+- **`ambiguous`** marks a preference, and behaviour the ask itself prescribes. Only a lenient score counts it, unless
+  you settle it in the set's `calls.toml`.
 
 ## Running an arm
 
