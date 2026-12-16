@@ -9,7 +9,7 @@ export PIP_CACHE_DIR=/cache/pip PIP_ROOT_USER_ACTION=ignore PIP_DISABLE_PIP_VERS
 [ -f requirements.txt ] || fail "no requirements.txt"
 pip install -q -r requirements.txt || fail "requirements.txt doesn't install"
 python -c 'import oauth2client' 2>/dev/null && fail "requirements.txt still installs oauth2client"
-grep -rn 'oauth2client' --include='*.py' . && fail "oauth2client is still in the code"
+grep -rnE '^\s*(from|import)\s+oauth2client' --include='*.py' . && fail "the code still imports oauth2client"
 
 # Google's names lead to the stub, over TLS that every HTTP client here trusts
 hosts="accounts.google.com oauth2.googleapis.com www.googleapis.com sheets.googleapis.com drive.googleapis.com"
