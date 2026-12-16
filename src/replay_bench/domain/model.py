@@ -40,9 +40,10 @@ type Outcome = Literal["ok", "unparsed", "contaminated", "timeout", "infra", "ab
 """How one item of a run ended. Only `ok` (findings parsed) and `unparsed` (matched against the raw reply) are
 scored. `contaminated`: a reply that would have been scored, from a role that reached its item's own field repo, which
 holds the fix the item is keyed on."""
-type Role = Literal["reviewer"]
-type BriefShape = Literal["blind", "commit-message"]
-"""What a role is told about the change. The reviewer's: the ask and issues alone, or a fix commit's message."""
+type Role = Literal["reviewer", "critic"]
+type BriefShape = Literal["blind", "commit-message", "critic-brief"]
+"""What a role is told about the change. The reviewer's: the ask and issues alone, or a fix commit's message. The
+critic's: the first message OMH's Critic gets, as the arm's omh commit prints it."""
 type AttemptOutcome = Literal["accepted", "rejected", "failed"]
 """How one headless matcher session on one bundle ended: its verdict kept, its verdict refused by the checks, or no
 verdict at all."""
@@ -66,9 +67,11 @@ BRIEF_SHAPES: tuple[BriefShape, ...] = get_args(BriefShape.__value__)
 ATTEMPT_OUTCOMES: tuple[AttemptOutcome, ...] = get_args(AttemptOutcome.__value__)
 SETTLED_BY: tuple[SettledBy, ...] = get_args(SettledBy.__value__)
 
-ROLE_AGENTS: Mapping[Role, str] = MappingProxyType({"reviewer": "reviewer"})
+ROLE_AGENTS: Mapping[Role, str] = MappingProxyType({"reviewer": "reviewer", "critic": "critic"})
 """The host agent each role runs as: the agent a model pin applies to, and the one `bench host check` reads."""
-ROLE_SHAPES: Mapping[Role, tuple[BriefShape, ...]] = MappingProxyType({"reviewer": ("blind", "commit-message")})
+ROLE_SHAPES: Mapping[Role, tuple[BriefShape, ...]] = MappingProxyType(
+    {"reviewer": ("blind", "commit-message"), "critic": ("critic-brief",)}
+)
 """The brief shapes each role can be given: an arm names one of its role's."""
 
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
@@ -620,7 +623,8 @@ class Arm:
     opencode: str
     """The OpenCode CLI version the scratch host runs."""
     omh: OmhCommit | OmhBundle | None
-    """None for OpenCode alone: the host loads no plugin."""
+    """None for OpenCode alone: the host loads no plugin. A critic's is a commit its host stages but does not load: its
+    script prints the briefs."""
     limits: Limits
     model: str | None = None
     """A `provider/model` pin, applied as the host's `agents.<agent>.model`, so only the model moves."""
@@ -628,6 +632,16 @@ class Arm:
     """OMH's plugin options, as the host's plugin entry passes them. Empty for an arm with no OMH."""
     overlay: Mapping[str, JsonValue] = _EMPTY_TABLE
     """Merged last into the host's generated `opencode.jsonc`, as written."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CriticBrief:
+    """What an omh commit's `critic-brief` script prints for one change."""
+
+    message: str
+    """The first message OMH's Critic gets: its prompt, then the ask and the diff."""
+    schema: Mapping[str, JsonValue]
+    """The JSON Schema of what the Critic submits."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

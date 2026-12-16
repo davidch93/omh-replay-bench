@@ -13,6 +13,7 @@ from pathlib import PurePath
 
 from replay_bench.domain import fieldpaths
 from replay_bench.domain.model import SEVERITIES, BriefShape, Finding, Item
+from replay_bench.roles import asked
 
 RUN_LINE = (
     " You may run the project's tests and your own probes here (`uv run pytest ...`, `uv run python ...`); its"
@@ -53,11 +54,10 @@ def render(
     def rewritten(text: str) -> str:
         return fieldpaths.rewrite(text, item, checkout, roots, temp_dirs)
 
-    match shape:
-        case "commit-message":
-            brief = _completed(item, checkout, rewritten(_account(item)))
-        case "blind":
-            brief = _blind(item, checkout, synced=synced, rewritten=rewritten)
+    if shape == "commit-message":
+        brief = _completed(item, checkout, rewritten(_account(item)))
+    else:
+        brief = _blind(item, checkout, synced=synced, rewritten=rewritten)
     if named := fieldpaths.named(brief, refused):
         raise BriefError(f"{item.key}: its {shape} brief would name {', '.join(named)}")
     return brief
@@ -103,17 +103,10 @@ def _account(item: Item) -> str:
 
 
 def _blind(item: Item, checkout: PurePath, *, synced: bool, rewritten: Callable[[str], str]) -> str:
-    asks = [rewritten(quest.ask) for quest in item.quests]
-    brief = (
+    return (
         f"{SUBAGENT_PREFACE}Adversarial read of a change. {_locate(item, checkout)} Change no tracked file."
-        f"{RUN_LINE if synced else ''}\n\n## What the user asked for\n\n" + "\n\n---\n\n".join(asks) + "\n"
+        f"{RUN_LINE if synced else ''}\n\n## What the user asked for\n\n{asked(item, rewritten)}\n"
     )
-    for issue in item.issues:
-        brief += (
-            f"\n## Issue #{issue.number} as it stood when the work began: {issue.title}\n\n"
-            f"{rewritten(issue.body_at_quest_start)}\n"
-        )
-    return brief
 
 
 def _finding(finding_id: str, entry: dict[str, object]) -> Finding:

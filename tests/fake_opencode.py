@@ -7,7 +7,7 @@ the host's config asks for (its plugins under 2.5's `plugins` key), and answers 
 also answers `run`, as `bench run` calls it, with the events `--format json` streams.
 
 `fake.json` beside the real file sets its version, and may plant a host that differs, read again on every request:
-- `model`: the model the role's agent, the reviewer, is served with, whatever the config pins;
+- `model`: the model each role's agent is served with, whatever the config pins;
 - `unlisted`: true is a host that does not list the pinned model: a `run` that names it fails, and one that names only
   its agent replies all the same, from whichever model the host falls back on;
 - `system`: each role's agent's system prompt;
@@ -235,6 +235,7 @@ def _agents(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, 
     return [
         {"id": "build", "model": None, "steps": None},  # 2.5.1 serves its own agents with no system key
         role("reviewer", "tier/frontier", 50),
+        role("critic", "tier/frontier", 50),
     ]
 
 

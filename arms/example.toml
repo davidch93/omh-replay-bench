@@ -5,11 +5,13 @@
 # The arm's name. It goes into directory names, so it holds only letters, digits, '.', '_' and '-'. By convention an
 # arm on OpenCode alone is named none-<model>, such as none-example-model.
 name = "example-reviewer"
-# The role replayed: "reviewer".
+# The role replayed: "reviewer" or "critic".
 role = "reviewer"
 # What the role is told about the change. The reviewer's shapes:
 #   "blind"           the ask, and the issues as they stood when the quest began;
 #   "commit-message"  a fix commit's message as the account of the change.
+# The critic's one shape:
+#   "critic-brief"    the first message OMH's Critic gets, as the [omh] commit's `bun run critic-brief` prints it.
 brief = "blind"
 
 [host]
@@ -36,6 +38,9 @@ opencode = "2.5.1"
 #   { action = "shell", resource = "*--output*", effect = "deny" },
 # ]
 
+# A critic's agent is [host.overlay.agents.critic], with the rules of omh's packages/core/src/readonly.ts and no
+# `system`: its brief holds its whole prompt, and the shape of the reply.
+
 # Optional: leave the whole [omh] table out, options too, to run OpenCode alone. The host then loads no plugin, and
 # every other fact here is checked as for any arm.
 [omh]
@@ -45,6 +50,8 @@ opencode = "2.5.1"
 #                     work tree never reaches a host, then installs its locked dependencies with bun.
 #   bundle = "<path>"  a built OMH bundle's directory, for omh#32's artifact. A relative path is read from this file's
 #                     directory, and `~` is expanded.
+# A critic needs `commit`, and takes neither `bundle` nor options: its host stages the commit to print the briefs, and
+# loads no plugin.
 commit = "a5a1e3aac8a87d4f34c4bcad9530ea8820f29500"
 
 # Optional: OMH's plugin options, passed as the host's plugin entry passes them. Give two arms you compare the same

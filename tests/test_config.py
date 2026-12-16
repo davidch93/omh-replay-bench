@@ -278,6 +278,19 @@ def test_an_arm_with_no_omh_table_runs_opencode_alone(tmp_path: Path) -> None:
     assert (arm.omh, arm.omh_options) == (None, {})
 
 
+CRITIC = ARM.replace('"reviewer"', '"critic"').replace('"blind"', '"critic-brief"')
+
+
+@pytest.mark.parametrize(
+    "omh", ["", '[omh]\nbundle = "dist"\n', f'[omh]\ncommit = "{COMMIT}"\noptions = {{ check = "make" }}\n']
+)
+def test_a_critic_arm_names_the_omh_commit_that_prints_its_briefs_and_nothing_else(tmp_path: Path, omh: str) -> None:
+    assert config.load_arm(write_arm(tmp_path, CRITIC)).omh == OmhCommit(commit=COMMIT)
+
+    with pytest.raises(config.ConfigError, match="omh: a critic's holds one key, commit"):
+        config.load_arm(write_arm(tmp_path, CRITIC.replace(f'[omh]\ncommit = "{COMMIT}"\n', omh)))
+
+
 @pytest.mark.parametrize(
     ("edit", "names"),
     [
@@ -297,9 +310,9 @@ def test_an_arm_with_no_omh_table_runs_opencode_alone(tmp_path: Path) -> None:
         (("budget_usd = 40", "budget_usd = 40\njobs = 0"), "limits.jobs: must be 1 or more"),
         (("budget_usd = 40", "budget_usd = 40\nrepeat = 3"), "limits.repeat: unknown key"),
         (("timeout_s = 1800", "timeout_s = inf"), "limits.timeout_s: must be a finite number, not inf"),
-        (('role = "reviewer"', 'role = "verifier"'), "role: 'verifier' is not one of reviewer"),
-        (('brief = "blind"', 'brief = "terse"'), "brief: 'terse' is not one of blind, commit-message"),
-        (('brief = "blind"', 'brief = "briefed"'), "brief: 'briefed' is not one of blind, commit-message"),
+        (('role = "reviewer"', 'role = "verifier"'), "role: 'verifier' is not one of reviewer, critic"),
+        (('brief = "blind"', 'brief = "terse"'), "brief: 'terse' is not one of blind, commit-message, critic-brief"),
+        (('brief = "blind"', 'brief = "critic-brief"'), "brief: 'critic-brief' is not the reviewer's"),
         (('name = "omh-main"', 'name = "runs/x"'), "name: 'runs/x' is not a name of letters"),
         (('opencode = "2.5.1"', 'opencode = "v2.5.1"'), "host.opencode: 'v2.5.1' is not a version"),
         (("[limits]", '[model]\npin = "model-b"\n\n[limits]'), "model.pin: 'model-b' is not a provider/model id"),
@@ -328,7 +341,7 @@ def test_an_arm_with_no_omh_table_runs_opencode_alone(tmp_path: Path) -> None:
         "infinite-timeout",
         "role",
         "brief",
-        "briefed",
+        "another-roles-brief",
         "name",
         "opencode-version",
         "pin",

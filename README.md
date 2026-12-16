@@ -1,9 +1,9 @@
 # omh-replay-bench
 
 Replays OMH's judging roles on frozen inputs and scores what they find against the maintainer's own later fixes. It
-replays the `reviewer`, on arms that each pin a commit of OMH v0 or run OpenCode alone, and every step is one command:
-host up, run, match, score, compare, host down. The engine as it last ran against OMH 4.13, with its oracle and its
-kit imports, is tagged `v4-replay`.
+replays a plain `reviewer` and OMH's `critic`, on arms that each pin a commit of OMH v0 or run OpenCode alone, and
+every step is one command: host up, run, match, score, compare, host down. The engine as it last ran against OMH 4.13,
+with its oracle and its kit imports, is tagged `v4-replay`.
 
 The method:
 
@@ -55,6 +55,8 @@ OMH:
 - **No OMH.** An arm with no `[omh]` table runs OpenCode alone: its host loads no plugin, and every other fact (the
   CLI version, the model pin, the overlay, the limits) is checked as for any other arm. Name such an arm
   `none-<model>`, such as `none-example-model`; the name is a convention, never enforced.
+- **A critic's commit.** A `critic` arm names an omh commit, which its host stages but doesn't load: the commit's
+  `bun run critic-brief` prints each brief, and nothing else of OMH runs.
 - **A bundle.** `bundle = "<path>"`, a built OMH bundle, kept for omh#32's artifact.
 
 An arm runs on a scratch OpenCode host of its own, under the hosts root (by default
@@ -172,8 +174,9 @@ uv run bench run <data>/arms/v0.toml gpt-2                             # the res
 
 - **Each item** gets a fresh checkout under the host's `work/`, holding only the history up to the reviewed head. A
   reviewer's brief is built from its item alone, with every path into the item's field tree pointed at the replay
-  checkout. The role's `gh` answers `gh issue view` from the item's issues as they stood when its quest began, and
-  refuses the rest.
+  checkout. A critic's is what its arm's omh commit prints for the item, the first message OMH's Critic gets, and one
+  line that asks for its `submit` payload in the reply. All are printed before any item starts. The role's `gh` answers
+  `gh issue view` from the item's issues as they stood when its quest began, and refuses the rest.
 - **Field paths.** A brief names the tree its field quest worked in: the repo's field checkout under one of
   `[fields] roots`, or a worktree of it, beside it (`<repo>-<suffix>`), under this machine's temp directory
   (`<tmp>/opencode/<name>`, where `<tmp>` is `TMPDIR` or `/tmp`, as given and resolved: the field's host ran on this

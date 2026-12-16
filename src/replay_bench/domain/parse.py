@@ -54,6 +54,7 @@ from replay_bench.domain.model import (
     Calibration,
     Call,
     Calls,
+    CriticBrief,
     Defect,
     Event,
     Extra,
@@ -233,7 +234,8 @@ def parse_verdict(value: object, path: PurePath) -> Verdict:
 
 def parse_arm(value: object, path: PurePath) -> Arm:
     """An arm, from its decoded TOML. An arm with no `[omh]` runs OpenCode alone. A brief shape that is not its role's
-    is refused. A `bundle` path is kept as written: `config.load_arm` resolves it. Raises `FormatError`."""
+    is refused, and so is a critic with anything but an omh commit: its host loads no plugin. A `bundle` path is kept
+    as written: `config.load_arm` resolves it. Raises `FormatError`."""
     doc = _Object.of(value, path, "")
     doc.only("name", "role", "brief", "host", "omh", "model", "limits")
     host = doc.table("host")
@@ -248,6 +250,8 @@ def parse_arm(value: object, path: PurePath) -> Arm:
     role, brief = doc.choice("role", ROLES), doc.choice("brief", BRIEF_SHAPES)
     if brief not in ROLE_SHAPES[role]:
         raise doc.error("brief", f"{brief!r} is not the {role}'s: it is given {', '.join(ROLE_SHAPES[role])}")
+    if role == "critic" and (omh is None or omh.data.keys() != {"commit"}):
+        raise doc.error("omh", "a critic's holds one key, commit: that commit prints its briefs, and no host loads it")
     return Arm(
         name=doc.matching("name", NAME, NAME_SHAPE),
         role=role,
@@ -513,6 +517,14 @@ def parse_host_base(value: object, path: PurePath) -> Mapping[str, JsonValue]:
     if planted := next((key for key in PLUGIN_KEYS if key in doc.data), None):
         raise doc.error(planted, "a host's plugins are built from each arm's [omh]: leave them out of the base")
     return MappingProxyType({key: _json(doc, key, inner) for key, inner in doc.data.items()})
+
+
+def parse_critic_brief(value: object, path: PurePath) -> CriticBrief:
+    """What omh's `critic-brief` printed. Raises `FormatError`."""
+    doc = _Object.of(value, path, "")
+    doc.only("message", "schema")
+    doc.required("schema")
+    return CriticBrief(message=doc.string("message", nonempty=True), schema=_json_table(doc, "schema"))
 
 
 def parse_host_record(value: object, path: PurePath) -> HostRecord:
