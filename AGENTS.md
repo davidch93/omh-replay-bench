@@ -8,9 +8,9 @@ purpose, update the rule in the same commit.
 - **What counts as field content:** the code, diffs, labels, transcripts, asks, and issue or PR bodies of a field repo.
   It lives in the data root outside this repo, and never enters a commit, an issue or a PR here, quoted or paraphrased.
 - **What the repo holds:** the engine, its docs, `config.example.toml`, `arms/example.toml`, synthetic test fixtures,
-  versioned prompts, and `corpus/`: the hand-written sources of the v0 sets (#2, #3). Everything in `corpus/` derives
-  from public repos, so field content still never enters the repo. Nothing else. An arm you run names your providers,
-  so it lives in the data root's `arms/`.
+  versioned prompts, `scripts/`, and `corpus/`: the hand-written sources of the v0 sets and the pilot's tasks (#2,
+  #3). Everything in `corpus/` derives from public repos, so field content still never enters the repo. Nothing else.
+  An arm you run names your providers, so it lives in the data root's `arms/`.
 - **What the guard refuses.** `field-guard` (`src/replay_bench/guard.py`, also `bench guard <path>…`) runs through
   pre-commit on every staged file and on the commit message. It reads what git records: a symlink's target path, and
   a message only down to git's scissors line. It refuses three things: an absolute home path, the corpora directory's
@@ -58,6 +58,16 @@ purpose, update the rule in the same commit.
 - **Seams.** A seam becomes a `typing.Protocol` when its second implementation lands, and not before. There is no
   registry, plugin loader or base-class hierarchy: a new implementation is a new module plus one line in the `cli/`
   module that uses it, and a new command is a module under `cli/` plus one call to its `add` in `build_parser`.
+
+## The pilot (`scripts/pilot.py`)
+
+- **One file, outside the engine.** It calls the adapters and `cli/common.py`, and nothing under `src/` imports it. The
+  ban on `subprocess` and `os.environ` holds there too. What the pilot shows to be worth keeping moves into `src/`.
+- **Arms differ in OMH alone.** A v0 arm's commit doesn't move until the pilot's table is posted on #5.
+- **Nothing of the judge's reaches an agent**: not `accept.sh`, the files beside it or the rubric, in the ask, the
+  clone or the repo's history.
+- **An `accept.sh` fails at its base and passes on a solution written by hand** before it counts. It checks what the
+  ask says or plainly implies, never how that was done.
 
 ## Outcomes, formats and the CLI
 

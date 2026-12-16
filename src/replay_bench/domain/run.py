@@ -10,9 +10,8 @@ from typing import Literal
 
 from replay_bench.domain.checks import Problem
 from replay_bench.domain.fieldpaths import Tree, named, reached
-from replay_bench.domain.host import omh_shown
+from replay_bench.domain.host import agent_of, omh_shown
 from replay_bench.domain.model import (
-    ROLE_AGENTS,
     Arm,
     Event,
     Finding,
@@ -150,7 +149,7 @@ def run_facts(
         claude=served.claude,
         omh=record.omh,
         config_sha256=record.config_sha256,
-        agent=ROLE_AGENTS[arm.role],
+        agent=agent_of(arm),
         model=agent.model,
         system_sha256=agent.system_sha256,
         tool_commit=tool_commit,

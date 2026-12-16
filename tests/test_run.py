@@ -501,6 +501,13 @@ def test_the_roles_gh_answers_with_the_items_issue_as_it_stood_and_refuses_the_r
     assert "only `gh issue view <number>`" in (runs / "widgets-2.events.jsonl").read_text(encoding="utf-8")
 
 
+def test_a_quests_arm_is_sent_to_the_pilot(machine: Machine, caplog: pytest.LogCaptureFixture) -> None:
+    machine.on_quest()
+
+    assert run(machine) == cli.Exit.USAGE
+    assert "run scripts/pilot.py" in caplog.text
+
+
 def test_a_run_running_in_another_process_is_refused_and_starts_nothing(up: Machine) -> None:
     plant(up, widgets_1={"sleep": 60})
     with running_in_another_process(up):

@@ -380,6 +380,11 @@ class Machine:
         start, end = text.index("[omh.options]"), text.index("[model]")
         self.arm.write_text(text[:start] + text[end:], encoding="utf-8")
 
+    def on_quest(self) -> None:
+        """Make the machine's arm a quest's, on its omh commit."""
+        text = self.arm.read_text(encoding="utf-8").replace('"reviewer"', '"quest"').replace('"blind"', '"ask"')
+        self.arm.write_text(text, encoding="utf-8")
+
     def on_claude(self) -> None:
         """Move the machine's arm to the maintainer's Claude subscription: its pin, the setup token's file, the config
         that names it, and a fake `claude` on `PATH`."""

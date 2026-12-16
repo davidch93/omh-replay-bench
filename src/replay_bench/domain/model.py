@@ -40,10 +40,11 @@ type Outcome = Literal["ok", "unparsed", "contaminated", "timeout", "infra", "ab
 """How one item of a run ended. Only `ok` (findings parsed) and `unparsed` (matched against the raw reply) are
 scored. `contaminated`: a reply that would have been scored, from a role that reached its item's own field repo, which
 holds the fix the item is keyed on."""
-type Role = Literal["reviewer", "critic"]
-type BriefShape = Literal["blind", "commit-message", "critic-brief"]
-"""What a role is told about the change. The reviewer's: the ask and issues alone, or a fix commit's message. The
-critic's: the first message OMH's Critic gets, as the arm's omh commit prints it."""
+type Role = Literal["reviewer", "critic", "quest"]
+"""`quest` does a task from its ask, where the other two review a change."""
+type BriefShape = Literal["blind", "commit-message", "critic-brief", "ask"]
+"""What a role is told. The reviewer's: the ask and issues alone, or a fix commit's message. The critic's: the first
+message OMH's Critic gets, as the arm's omh commit prints it. A quest's: the ask, as the user would type it."""
 type AttemptOutcome = Literal["accepted", "rejected", "failed"]
 """How one headless matcher session on one bundle ended: its verdict kept, its verdict refused by the checks, or no
 verdict at all."""
@@ -67,10 +68,8 @@ BRIEF_SHAPES: tuple[BriefShape, ...] = get_args(BriefShape.__value__)
 ATTEMPT_OUTCOMES: tuple[AttemptOutcome, ...] = get_args(AttemptOutcome.__value__)
 SETTLED_BY: tuple[SettledBy, ...] = get_args(SettledBy.__value__)
 
-ROLE_AGENTS: Mapping[Role, str] = MappingProxyType({"reviewer": "reviewer", "critic": "critic"})
-"""The host agent each role runs as: the agent a model pin applies to, and the one `bench host check` reads."""
 ROLE_SHAPES: Mapping[Role, tuple[BriefShape, ...]] = MappingProxyType(
-    {"reviewer": ("blind", "commit-message"), "critic": ("critic-brief",)}
+    {"reviewer": ("blind", "commit-message"), "critic": ("critic-brief",), "quest": ("ask",)}
 )
 """The brief shapes each role can be given: an arm names one of its role's."""
 
@@ -341,6 +340,8 @@ class Price:
 class ToolCall:
     """A `tool_use`'s call, as text."""
 
+    name: str
+    """The tool's, such as `shell` or `question`."""
     input: str
     """What the role sent the tool, as JSON."""
     reads: str
@@ -364,6 +365,17 @@ class Event:
     tool: ToolCall | None = None
     error: str | None = None
     """An `error` event's message: the session failed, as when the server or the provider could not be reached."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HostSession:
+    """A session a host holds, with all it has used. An agent's stream shows its own steps alone: what its subagents
+    took is in their sessions."""
+
+    id: str
+    model: str | None
+    """Its model as `provider/model`; None before its first step."""
+    usage: Usage
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
