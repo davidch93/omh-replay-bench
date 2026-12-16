@@ -1,0 +1,82 @@
+key = "omh-56"
+repo = "davidch93/omh"
+head_ref = "feat/21-verify-node"
+base_ref = "main"
+pre_review_head = "95811f889cfa81acfcc077c96bc03f632565b084"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "a500daa1ab760f88f929991a4413eb73990d9740"
+
+# Issue #21 as it stood at the PR's first commit, 2026-12-15T04:49:35Z.
+[[quests]]
+id = "issue-21"
+ask = '''
+# feat(graph): verify node — check and Critic in parallel, one join, one notice
+
+## Context
+This node holds rev 4's main speed-up. The project's check, usually just a witnessed receipt, and the Critic start together, so the review's ~3.5 min hides behind the check's 1.5–2.5 min. In the field, helpers ran side by side only 6.4% of the time. One join gives the graph **one** result, and one fix round answers both the check and the Critic.
+
+**The Direct path lands first.** This issue runs the check alone, so a real Direct quest runs end to end before the Critic exists. #17 then wires the guard flags and the review facts in, and #20 adds the Critic beside the check, behind `flags.critic`. Until both land, run with `flags: { critic: false, escalate: false }`: invariant 5 keeps the graph well-formed with them off, and diagnose (#22) needs the Critic too.
+
+This issue also owns the stop facts every `idle` carries, so guard flags are known **before** the graph decides whether the Critic runs.
+
+## Scope
+**`packages/core/src/verify/facts.ts`**: `computeFacts(state, idle, signal): Promise<Facts>`, the runner's `facts` piece (#15), which it calls on `idle` at `build` only. `Facts` (`runtime/runner.ts`) is `{ kind: "ok", stop: StopFacts }` (#12) or `{ kind: "no-tree", reason }`, and a `computeFacts` that throws counts as `no-tree`. A stop at `ready` is the runner's own: it hashes the tree and leaves `ready` only when the tree changed since the green (#15).
+- `tree` from `treeHash(ctx.root, { signal })` (#11), under the stop's signal. `changed` is `tree !== state.startTree`. An edit inside a submodule changes no tree, since a commit records only the submodule's `HEAD` (#11), so it counts as no change.
+- `guardFlags: []`, `needsReview: false` and `reviewCovers: false`: what the Sorting Hat's rules give with `flags.critic` off and no review yet. #17 wires in `runGuards` (#18) and its own rules.
+- `asking` from `host.hasOpenQuestion`, and `goalActive` from `host.activeGoal` (#4). At a stop, `asking` is true only for a form opened outside a tool call, since the question tool holds the run open. `goalActive` is read after the goal's own idle hook has judged the stop, so a goal that has just completed reads as none (#6).
+- `background` from the `Idle` payload. Only `reports` holds `build` (#12).
+- No base: the guards and the Sorting Hat read the quest's change (`state.startTree → tree`, #17).
+
+**A tree that cannot be hashed.** `treeHash` can fail, and in some repos it fails every time (#11): an untracked nested repo with no commit, or a file git cannot read, such as one a container wrote as root. `computeFacts` then returns `{ kind: "no-tree", reason }`, and the runner writes a `fault` row and takes no step (#15): the quest stays at `build`, and the next stop hashes once more. It posts the `unhashable` notice once per quest, remembered in memory by quest id, because each notice continues the Conductor's run, and one per stop would never let it stop. A reload may post it once more.
+
+**A stop on a tree OMH already judged** (`graph/edges.ts`, `graph/step.ts`, `graph/quest.ts`). The `red` notice tells the Conductor to fix the failures or tell the user why not. When it tells the user, it stops on the same tree. It does the same when it asks in plain text, or when a fix needs the user's call. As #12 stands, that stop verifies again: the failing receipt comes back without a run, the failure repeats, so `progressed` is false and the quest goes straight to a diagnosis (about 3.5 min on a tree nobody touched) or to the escalation question while the user is still reading the Conductor's reply. A repo that is already red, with a failing test the quest never touched, hits this on every quest.
+- `step` stores the tree of each `joined` it takes an edge on as `joinedTree` (optional, `graph/quest.ts`), whatever the verdict.
+- A new edge, `build –idle→ build`, placed after the pushed-tree edge and before `build → verify`. When `stop.tree === s.joinedTree` and nothing is pending, the quest stays, with no effect and the note "stops on a tree OMH already judged". OMH posts nothing, so the run ends and the next move is the user's. The ship guard still stands between that tree and a push (#19).
+- A fix round then means what the ladder assumes: a changed tree that is still red. The edge also keeps a Deep quest from checking a passed step again when the Conductor stops with no change, which would post the `step` notice twice and spend a stop of the steps cap. After a green to `ready`, the quest only comes back to `build` through `edited`, on a changed tree. Update section 5 of `docs/explanation/architecture.md`, and the Mermaid snapshot if #13 has landed.
+
+**`packages/core/src/verify/effect.ts`**, the `verify` effect:
+1. Take the tree from the stop that entered `verify` (the effect gets that event, #15).
+2. Run the check through #16's `EnsureReceipt`, which `wire()` builds once with `createEnsureReceipt(ctx)`. Call it with the state the effect was given, the tree, and the effect's `signal` and `update`. It returns `receipt` (one already held, or OMH's own run), `unverified` (no check resolves) or `aborted` (the stop's signal aborted, so the runner drops whatever the effect returns). #20 runs the Critic beside it when `effect.critic`.
+3. Build `join`: `tree`; `check` (`pass`, `fail` or `unverified`); `critic` (`ship`, `fix`, `skipped` or `error`; `skipped` until #20); `failure`, the check's `failureSignature`, or the hash of the sorted blocking defects when only the Critic is red.
+4. Return `join`. The runner dispatches `joined`, and drops it once the stop's signal has aborted (#15). A feature cannot dispatch `joined` itself: `ctx.runner.dispatch` takes only `shipped` and `budget`.
+
+It runs inside the stop that started it, under the stop's signal (#15), and passes that signal and the effect's `update` to `ensureReceipt` (and, from #20, the signal to `runCritic`). Once the signal aborts, whatever it returns is dropped. If it throws, the runner writes a `fault` row, and the quest waits at `verify` until the user's next prompt takes it back to `build` (#15).
+
+**`packages/core/src/verify/notices.ts`**: the notice renderers. Pure, snapshot-tested, registered with the runner, and rendered **after** `step` from the edge taken. Each returns a `Notice` (#4): a one-line `label`, all the TUI shows the user, and the `text` the Conductor reads (#6). The lines below are the texts; each label is a short line such as `OMH ✓ bun run check passed on <tree:7>`. The `green` and `red` labels name the command the verdict rests on, the receipt's `command` cut to 60 characters. #16 reads the check from config, `AGENTS.md`, `CLAUDE.md` or a section's inline code, so a wrong one (a path read as a command, or a check narrowed by an edit to `AGENTS.md`) then shows at the first stop, and the user can set `check`. Their texts name it too: the text is all the Conductor reads, so it is where the Conductor learns which command OMH counts when `check` is set, or comes from a place it did not expect (PR #54).
+- `verifying`: posted before the check and the Critic start. Label `OMH ▸ verifying <tree:7>`, naming the Critic when it runs. Text `OMH started verifying tree <tree:7>.` The text reaches the agent with the result or, after an interrupt, with the user's next prompt, so it states only what OMH started.
+- `green`: `OMH ✓ <command> passed on <tree:7> (your run, witnessed | ran once, 1m52s) · Critic: ship, 2 minor (kept for the PR) · Push or open a PR if the user asked for one; otherwise tell them it's ready.` With no check, it says so and how to add one (`check`, or a Checks section in AGENTS.md). The Conductor reads a notice as a user message (#6, section 3), so the text never tells it to push: a push publishes the work, and only the user's request should start one. In the same PR, section 2 of `docs/explanation/architecture.md` stops saying the notice would ask it to push.
+- `red`: `OMH ✗ round <n> of <max> · <command> failed: <the tail's last ≤ 40 lines> · Blocking: <path:line why>… · Fix these, or tell the user why not.`
+- `step`: `Step <n> checked ✓ · next: <step n+1>`
+- `diagnosing`: `Fix rounds spent: the Critic is diagnosing.`
+- `unhashable`, posted by `computeFacts`, not by an edge: label `OMH ! no tree hash: this stop is unverified`, text `OMH could not hash the work tree, so it verified nothing at this stop: <git's reason, ≤ 300 chars>. Tell the user if you cannot fix it.`
+
+**The escalation question** (`questions.escalation`, #15), pure and snapshot-tested: the rounds spent, whether a diagnosis ran, and the last failure's tail (≤ 20 lines), with the options **Keep fixing** (`continue`) and **Stop here** (`stop`). Keep fixing buys up to `fix.maxRounds` fresh rounds, cut short when a failure repeats, and no second diagnosis (#12), and the question says so.
+
+**While a `/goal` runs**, OMH does nothing at a stop: the goal drives the run, and the first stop after it ends verifies the tree. `goalActive` is part of #12's `pending`, which both `build → verify` and `build → done` read, so a stop with no change during a goal does not end the quest.
+
+The minor defects stay in the stored review for the PR summary (#31).
+
+## Acceptance criteria
+- [ ] A join table test covers every combination of check and Critic result, including a Critic-only red that carries a defect-based `failure`.
+- [ ] When a passing receipt already exists for the tree, `exec` is never called: the Direct path, with zero extra check runs.
+- [ ] The notice matches the edge taken: a red on the 4th round posts `diagnosing`, not `red`.
+- [ ] In the worst case (a 40-line tail and 5 defects) the `red` text stays under 60 lines. Further defects show as "+N more".
+- [ ] Every label is one line, and each template's label and text, and the escalation question, are snapshot-tested. The `green` and `red` labels and texts name the receipt's command, cut past 60 characters.
+- [ ] A stop whose `treeHash` fails takes no step and leaves the quest at `build`, and `unhashable` is posted once per quest however many stops fail.
+- [ ] On `build → verify`, the `verifying` notice is posted before `exec` is called, asserted on the fake's call log.
+- [ ] A stop on the tree of the last join, with nothing pending, takes `build → build`: no `exec`, no notice and no question, asserted on the fake's call log. After Keep fixing, a stop with no change asks nothing. A stop on a changed tree after a red join verifies as before.
+- [ ] `wire()` in `packages/core/src/plugin.ts` replaces its `missing(...)` placeholders for the facts, `verify`, the `verifying`, `green`, `red`, `step` and `diagnosing` notices, and the escalation question. Its `pinPlan` placeholder becomes a no-op until #30: no quest holds a plan before #29, and today each quest that starts in the plan agent writes a `pinPlan` fault when the user switches to the Conductor (measured on a500daa), which #28 counts against its target of 0. `wire` is exported, and a test runs one Direct quest from prompt to `ready` through `startOnFake({ parts: wire })`.
+- [ ] In OpenCode 2.5.1, with `critic` and `escalate` off, a Direct quest reaches `ready` with the `green` notice. Ask for the check to be run piped into `tail` before the stop: the notice then says `your run, witnessed`, and the trace has no `by: "omh"` receipt row for that tree. Paste the notices into the PR.
+- [ ] One more Direct quest there, on a real model, with an ordinary request that never mentions the check. Paste the check command the Conductor chose and its `receipt` rows into the PR. The prompt's line on which runs count (PR #54) has not run on a real model, and a witnessed receipt depends on it. One run proves little, so it sets no bar: a form that gives no receipt is a finding for the prompt, before the hand run.
+
+## Depends on
+- #15 feat(graph): effect runner — map host hooks to events and run effects
+- #16 feat(gate): receipts — resolve the check, witness runs, run once if none matches
+- #23 feat(agents): Conductor prompt and Scouts (only for the live check: the runner moves only the Conductor's quests)
+
+Part of #1.
+'''

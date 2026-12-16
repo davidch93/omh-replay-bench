@@ -1,0 +1,56 @@
+key = "omh-51"
+repo = "davidch93/omh"
+head_ref = "feat/14-trace"
+base_ref = "main"
+pre_review_head = "4d1ca55ca5e88651145cc5db6d7b4069cb40dfe2"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "3884bea1693ab29b239d197a638ae2e58c674824"
+
+# Issue #14 as it stood at the PR's first commit, 2026-12-14T06:52:34Z.
+[[quests]]
+id = "issue-14"
+ask = '''
+# feat(observability): events.jsonl — one row per transition
+
+## Context
+The trace is how v0 proves "faster and better". It feeds `/map`, the metrics report and the bench. Each row is small and append-only, and together the rows are enough to replay a quest's path.
+
+## Scope
+**`packages/core/src/trace.ts`**:
+- A Zod `TraceRow` union, keyed by `kind`. Every row has `{ v: 1, kind, ts, session, quest }`.
+  | kind | extra fields | written by |
+  |---|---|---|
+  | `transition` | `from, on, to, note, depth, tree?, failure?, tokens, usd` | the runner (#15) |
+  | `receipt` | `command, exit, tree, by: "agent" \| "omh", ms, counted, reason?: "form" \| "no-exit"` | receipts (#16), for every run of the check, counted or not |
+  | `ship` | `command, tree, verdict: "ok" \| "refused" \| "confirmed" \| "declined", reason?` | the ship guard (#19), once per push or PR command |
+  | `review` | `mode, verdict, blocking, minor, ms, model` | the Critic (#20, #22) |
+  | `budget` | `level: "warn" \| "stop", tokens, usd` | the Time-Turner (#26) |
+  | `done` | `outcome: "shipped" \| "no-change" \| "abandoned" \| "ready" \| "replanned"`, `depth, wall_ms, tool_ms, steps, tool_calls, edit_calls, first_edit_ms, input_tokens_p90` (from `state.stats`) | the runner (#15) |
+- `tokens` and `usd` on a transition are the quest's totals at that moment. A reader diffs consecutive rows for the time and tokens spent in a node, so the state tracks no per-node counter.
+- A transition's `note` is the label of the edge `step` took (#12), unique within its `from` and `on` (#13). With `from`, `on` and `to` it names the edge even after the table changes, while an index into `EDGES` would name another edge once one is inserted, and rows are never rewritten. `/map` can show the path without importing `EDGES`.
+- A transition on `joined` carries `failure` when its `Join` has one (#12, #21): the check's failure signature, or the hash of the blocking defects when only the Critic is red. `progressed` compares a failure only with the one before it (#12), so a red streak that goes back and forth (fixing A breaks B, and fixing B breaks A) looks like progress every round. With `failure` on each red, #28 and the bench can count the streaks that come back to a signature they already hit, which shows whether `progressed` should compare with every failure in the streak.
+- A `done` row's `outcome` is `state.outcome`: `step` sets `no-change`, `shipped` or `abandoned` from the edge into `done`, and the runner sets `ready` or `replanned` when a prompt closes the quest (#15).
+- A `done` row's `wall_ms` runs from `stats.startedAt` to the end of the quest's work: the transition into `done`, or, for a quest that a later prompt closes at `ready`, `stats.readyAt` (#15). Otherwise the Direct median, the M1 exit metric, would count the time the user took to come back.
+- A `done` row's `tool_ms` is the time the Conductor's tool calls ran, as the host timed them, and `steps` counts its model requests (#15, #26). With the transitions' timestamps they split a quest's time into the model, tools, `verify` and the wait at `ask`, so #28 can say where a slow quest spent it.
+- A `receipt` row with `counted: false` is a run of the check that gave no receipt: piped without `pipefail`, another form `matches` rejects, or no exit code (#16). It carries the tree hashed after the run, so #28 sees OMH running the check again on a tree the Conductor already checked.
+- Every row kind takes an optional `detail` (≤ 1 KB).
+- `createTrace(dir)` returns `append` and `read` over `<dir>/events.jsonl`. `start` creates it in the OMH directory and hands it to modules as `ctx.trace` (#15). Tests pass a temp dir.
+- `append(row)` writes one `JSON.stringify` line with `appendFile`. A row is capped at 4 KB, by truncating `detail` and `reason`, so concurrent sessions never interleave.
+- `read({ session?, quest?, since? })`: a streaming reader that skips malformed lines and counts them.
+- In the same PR, `docs/explanation/architecture.md` (sections 3 and 6) names a ship attempt where it now says refusal.
+
+## Acceptance criteria
+- [ ] Every row kind validates against its schema. An oversized field is truncated, not rejected.
+- [ ] Two writers appending 1,000 rows each, concurrently, give 2,000 lines that all parse.
+- [ ] `read` skips a corrupted line and reports the count.
+- [ ] No rotation or retention in v0. Record the file size after the field trial (#33).
+
+## Depends on
+- #10 feat(state): QuestState, config schema and run store
+
+Part of #1.
+'''

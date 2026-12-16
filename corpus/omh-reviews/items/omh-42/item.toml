@@ -1,0 +1,106 @@
+key = "omh-42"
+repo = "davidch93/omh"
+head_ref = "feat/9-opencode-adapter"
+base_ref = "main"
+pre_review_head = "16be04239fdf7eb655481bfa0892439f2ef775a2"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "2bba764ad0ad4db421cc81c3bcdd888fe25381cb"
+
+# Issue #9 as it stood at the PR's first commit, 2026-12-13T12:44:02Z.
+[[quests]]
+id = "issue-9"
+ask = '''
+# feat(host): OpenCode 2.5 adapter and plugin entry (walking skeleton)
+
+## Context
+The port is defined (#4) and the four spikes have confirmed how the host behaves. This issue implements the real adapter and wires the plugin entry, so OMH loads in OpenCode and sees its own sessions. It adds no behaviour yet: it is the walking skeleton that M1 builds on.
+
+## Scope
+- `packages/opencode2/src/host.ts`: `createOpenCodeHost(ctx)` implements `HostPort` (from `@omh/core`) on top of the OpenCode plugin SDK. `@omh/opencode2` is the only package that depends on the SDK; add it here as `@opencode/plugin`, pinned to 2.5.1 (#5). Import it for types only: 4.13 found that OpenCode 2 provides `@opencode/plugin` at runtime and refuses a plugin-local copy. It validates every inbound payload with the Zod schemas in `packages/core/src/host/types.ts`.
+- **Translate the host's vocabulary here, and only here** (#2, #4). `packages/opencode2/src/vocabulary.ts` holds the one map from each OpenCode tool name on #5's list to `ToolCall.kind`, with the argument that holds its `command` or `paths`. A tool not in the map becomes `kind: "other"`, logged once in debug mode. The context hook's request is read into `ModelRequest` entries and written back the same way, as the bullet on the context hook below says.
+  - #5's list, on 2.5.1: `shell` is `shell`, with `command`. `edit` and `write` are `edit`, with `path`. `patch` is `edit`, with every path named by a `*** Add File:`, `*** Update File:`, `*** Delete File:` or `*** Move to:` header in `patchText`. The host offers `patch` to GPT-family models instead of `edit` and `write`.
+  - `read`, `glob`, `grep`, `webfetch` and `websearch` are `read`, with no fields: they only read, and repeating one brings its output back (#7). `question`, `skill`, `subagent` and `execute` are `other`: a skill's body is followed for the rest of the session, and a question's output is the user's own answer, so neither may be treated as a read.
+  - The host repairs a model's alias, such as `bash`, before the hook runs, so the map lists only these names.
+  - A relative `path` resolves against the session's directory, as `workdir` does below.
+  - `ToolCall.id` joins the hook's `messageID` and call id, as `<messageID>/<id>`. The call id alone is the model provider's, and #5 saw a provider repeat it within a session (`call_0` twice), while the pair is unique and the same in both hooks. Every prompt carries its message id as `UserPrompt.id`. A `tool` entry in a `ModelRequest` carries the same join for its call as `callId` (#4).
+  - `ToolCall.agent` is the tool hook's `agent`, the id of the agent that made the call (#6). The plan agent shares the Conductor's session, so it is what tells a plan-file write apart (#29).
+  - The shell tool's working-directory argument, `workdir` (confirmed on 2.5.1 by #5), becomes `ToolCall.cwd`. Resolve it to an absolute path against the session's directory at the time of the call, not the plugin's location at setup: a session can move (the Code Mode tool `opencode.session.move`). With none, `cwd` is that directory. A `cd` in one call does not carry to the next.
+  - **Tool results**, as #5 measured them. For a shell call, `exitCode` comes from `result.output.exitCode`, `output` from `result.output.output`, and `ms` is `result.output.wallTimeSeconds` × 1000, rounded to whole milliseconds. A call with `status: "error"`, such as one the user interrupted, maps to `exitCode: null`, `ms: null` and the error's message as `output`. Every other tool maps to `exitCode: null`, `ms: null` and its text content.
+  - **`onToolBefore`'s `signal`** (#4). The host awaits `execute.before` but tells the hook nothing when it drops the call, as on an interrupt (#5). So abort the signal of each `onToolBefore` handler still running for a session when that session is interrupted (the `session.execution.interrupted` event, for any `reason`). Core's scoped host also aborts it when the plugin stops (PR #37), so the adapter handles only the interrupt.
+  - **A timeout from `onToolBefore`** (#4, #5). A handler may return `{ timeoutMs }` for a shell call. The host runs the input that `execute.before` leaves: its plugin layer copies the hook's `input` back, and the shell reads `input.timeout` without a cap. So set `input.timeout` to the longest `timeoutMs` the handlers returned, unless the call's own `timeout`, or the default 120,000 ms, is longer. Leave a call with `background: true` as it is. A `timeoutMs` returned for any other tool is a bug in OMH: log it and change nothing.
+  - **The context hook** (#7). Translate `user` and `assistant` text, `reasoning`, and `tool-result` parts into entries, and leave `system` messages and every other part as they are.
+    - An entry's `step` counts the assistant messages up to it, and a tool message belongs to the assistant message before it. The count starts again after a compaction.
+    - A tool message has no `id`, so build a tool entry's `id` and `callId` from the assistant message that holds the call, joined as `ToolCall.id` is. Its `callKind` comes from the map above.
+    - Write back only a tool part's output and the reasoning parts a handler dropped. Leave everything else as the host built it.
+    - Catch a throw from an `onContext` handler and send the request unchanged, since a throw there fails the run. Catch one from `onCompaction` too, since it fails the compaction.
+- Subscribe with `subscribe({ types })` to only the event types v0 uses, filtered to the sessions this plugin instance owns. 4.13 does not filter.
+- Wrap every handler in `withHostSafety`, as 4.13 does: an exception inside OMH is logged and swallowed, never thrown into the host. Only `ToolRefusal` from `onToolBefore` is let through.
+- **The rest of the port, as #4 defines it**:
+  - **Usage** (#7). Read `session.usage.updated`, not `session.step.ended`, and pass on its running totals per session: `input` is `tokens.input + tokens.cache.write`, `output` is `tokens.output + tokens.reasoning`, `cacheRead` is `tokens.cache.read`, and `usd` is `cost`, which is 0 on a model with no configured cost.
+  - **Idle** (#6). `experimental.idle` becomes `Idle`. Its payload holds only `sessionID` and `background`, so read `parentID` and `agent` from `session.get`. When `agent` is unset, report the default agent, as for prompts below: a session that never switched agent has none (#6), and `IdleSchema` refuses a stop without one, so that session's stops would be dropped (#8). Count `background` by owner and kind: a `shell` job the session itself owns counts in `shells`, and every other job in `reports`, a descendant's job included, since its Scout reports again. A session `createHelper` started has no parent on the host, so the host lists none of its jobs (#8).
+  - **The idle hook's `signal`** (#4, #6). The host runs the hook with no timer and tells it nothing on an interrupt. Give each idle hook in flight its own controller, and abort every one a session holds on that session's `session.execution.interrupted`, for any `reason`: after an interrupt, the next run's hook can start while the old one still runs. Do not rely on that event alone. It comes through the event stream, apart from the hook, and #6 saw only 339 ms between it and the next run's stop. So when a stop arrives for a session that still has an idle hook in flight, abort that hook's controller before calling the new stop's handlers. Within a run the host runs one session's stops one at a time, and a run with a hook in flight ends only by an interrupt, so the overlap proves one. Core's runner then queues `interrupted` ahead of the new stop's `idle` (#15). Core's scoped host also aborts it when the plugin stops. A throw in the idle hook fails the user's run, so `withHostSafety` matters most here.
+  - **Prompts** (#6). The `prompt` hook's payload names no agent, but the client selects one just before each prompt, so read `UserPrompt.agent` from `session.get` in the hook. When it is unset, report config's `default_agent`, else `build`.
+  - **Notices** (#6). `postNotice` posts `session.synthetic` with `description` set to the label, `text` to the text and `metadata.source: "omh"`, and leaves `delivery` and `resume` at their defaults. The TUI shows only the description.
+  - `hasOpenQuestion` and `activeGoal` ask the host when they are called, never a copy kept from events (#6). `hasOpenQuestion` is `session.form.list` returning any form, since the question tool is built on forms. `activeGoal` calls the goal plugin's `get` RPC (`opencode.goal`, through `ctx.rpc`), and returns `{ text: objective }` while `status` is `active`, else `undefined`.
+  - `ask` creates a form with `session.form.create` and resolves with its answer on `form.replied`, or `dismissed` on `form.cancelled` (polling `form.get` works too). When its signal aborts, it cancels the form (`session.form.cancel`) and resolves `dismissed`. #5 saw an abandoned form stay pending, which would keep `hasOpenQuestion` true.
+  - Commands: show the handler's reply to the user without starting a turn, so no agent reads it. If the host cannot, use the closest equivalent and say in `docs/how-to/smoke-test.md` what `/map` then costs.
+  - `setPinned` is `instructions.entry.put` with the text as the value, and `clearPinned` is `instructions.entry.remove`, which does nothing for an absent key (#7). Both work from the plugin's context for any session.
+  - `interrupt` is `session.interrupt({ sessionID })`, which takes no reason. Its `interrupted` flag can be ignored (#7).
+  - `lastReply` returns the text parts of the agent's last message in `session.context`, joined, read when it is called (#8). A later user or synthetic message is not a reply.
+- **Helpers** (#8), as `docs/explanation/spikes/helpers-and-render.md` says in *What OMH does with a helper*:
+  - Register an `internal` agent as `mode: "primary"` with `hidden: true`: the subagent tool refuses it and no picker lists it. `agent.transform`'s `update` creates a missing agent.
+  - Create the helper's session **without** `parentID`, since a child posts its last message into its parent at every stop. Write the parent into `metadata.omh.parentID` instead, and report it as `parentID` wherever core sees that session, read with `session.get`: in every hook, and in each usage update, which #26 books into the parent's quest. The link then survives a reload, and a helper's hooks never reach core as a primary session's. Map a model string `provider/model` to `{ providerID, id }`.
+  - Put the rules on the session: deny every tool, allow `read`, `glob`, `grep` and `submit`, allow each allowlist entry `git log` as `shell: git log *`, then deny `*>*` and each of the caller's deny patterns as written.
+  - One `submit` tool serves every helper: a loose input and `codemode: false`. The `context` hook removes it from each request outside a live helper's session, and sets the helper's own JSON Schema and description in its requests. `execute` refuses a call from any other session, parses with the helper's Zod schema, returns the issues on a refusal, and ends the helper as `failed` at `maxInvalid` refused submits.
+  - Refuse a shell call with `background: true` in a helper's session, in `execute.before`.
+  - Settle once: on the first accepted submit, on a stop or a failed run without one (with the host's message as the `failed` reason, such as `Model unavailable: …`), at `timeoutMs`, which also bounds a provider that retries, or on the signal. Then remove the session with `session.remove`, which kills any job it left. Interrupting or archiving it does not.
+- **Agents' rules over the project's** (#8). On the host a project's rules beat an agent's, so a project that allows everything would undo every rule OMH puts on an agent. Keep the rules of every agent OMH registers or transforms over the project's, as the host's own browser plugin does:
+  - On a host agent, hand each transform an `AgentDef` with no `prompt` and no `permissions`, as `AgentDefSchema`'s doc says, so a transform that extends its input never copies the host's text. Add the `prompt` it returns after the agent's `instructions`, to `selected` when they are an object. Append the `permissions` it returns to its rules: `edit: "deny"` as an `edit` deny, and a shell allowlist as a deny of `shell: *`, then each entry as `<command> *`, then `*>*` and each deny pattern as written. A field left out adds no rule, so the plan agent keeps the host's `edit` rule for its plan file (#29).
+  - In `agent.transform`, after OMH's changes, copy the rules of each agent OMH names. In `permission.evaluate`, for a check no rule denied, apply the copy and the session's rules again to each of the check's resources, the last match winning, with the host's wildcard: `*` matches any text, and a pattern ending in ` *` also matches the command alone. On a deny, set `effect: "deny"` and a `message` that names the command. The hook's resources are the commands the host split the line into, so the adapter never scans a shell line.
+  - The hook never sees `background`, so refuse a shell call with `background: true` in `execute.before` from an agent whose OMH `permissions` give the shell as an allowlist, such as the Scout (#23). The input's `background` is `false` when absent.
+- `exec` runs OMH's own check through `run` from `@omh/core` (`proc.ts`, #2), as `["sh", "-c", check]`, passing on the caller's `signal`. The cwd is the repo root, with a timeout, and the output is captured and the exit code returned.
+- `packages/opencode2/src/index.ts`, the plugin entry, does only three things: it creates the host, calls `start(host, { options, directory })` from `@omh/core`, and returns its `stop` as the plugin's cleanup. `options` are the plugin's options as OpenCode hands them over. Core parses them (`parseConfig`, #10): `undefined` and `null` mean the defaults, and invalid options make `start` reject before any module registers, with one line that names each wrong key. `directory` is `context.location.directory`, the location this plugin instance serves: one service hosts every location, so `process.cwd()` is not it. Outside a git repo `start` registers nothing and resolves, so OMH stays off there with no error toast (#15, PR #40 review). The module list and the runner wiring live in core's `plugin.ts`.
+  - OpenCode 2 runs `setup` again on every reload, after the previous cleanup (#2).
+  - The entry is the one place OMH reads the environment. In debug mode (`OMH_DEBUG=1`), every inbound hook is logged as one line to `<git-common-dir>/omh/debug.log`.
+- Use stable APIs wherever a stable equivalent exists. Put each experimental call, such as `experimental.idle`, behind one function, so a host change touches one place.
+
+## Acceptance criteria
+- [ ] With the plugin installed from a local path, OpenCode 2.5.1 loads it with no errors. The path names a directory: OpenCode drops a path to a file with only a warning in its log (#5).
+- [ ] Opened in a folder outside any git repo, OpenCode loads OMH with no error, and OMH registers nothing.
+- [ ] With `OMH_DEBUG=1`, a short manual session (one prompt, one edit, one shell run, one stop) logs `prompt`, `tool.before`, `tool.after` (with the exit code), `idle` and `usage` lines. The steps are written down in `docs/how-to/smoke-test.md`.
+- [ ] An exception thrown inside any handler does not break the session. A test covers this with a stub plugin context.
+- [ ] A reload (setup, cleanup, then setup again) leaves exactly one handler per hook. A test shows this with a stub plugin context.
+- [ ] A payload that fails validation is logged once per type and does not throw.
+- [ ] A table test maps every tool name on #5's list to its `kind`, `read` for the five that only read, and an unknown name maps to `other` without throwing. A shell call's relative `workdir` maps to an absolute `cwd`, and a call without one gets the session's directory. A `patch` call maps to every path its headers name.
+- [ ] Two calls with the same host call id in different messages get different `ToolCall.id`s, and each call's id is the same in `onToolBefore` and `onToolAfter`.
+- [ ] A stub request with a compaction, then assistant messages and their tool messages, reads into entries whose `step` counts assistant messages from the compaction, and whose tool entries carry the call's `callId` and `callKind`. A tool output a handler changed and the reasoning it dropped reach the request, and nothing else changes. A handler that throws leaves the request as the host built it. A test covers this with a stub plugin context.
+- [ ] A `session.usage.updated` payload with cache writes and reasoning tokens reaches `onUsage` with `input`, `output`, `cacheRead` and `usd` as #7 measured them.
+- [ ] With an invalid OMH option in OpenCode's config, such as `checkTimeoutMs: 0`, OpenCode lists the plugin as failed with OMH's one-line error, and sessions run without OMH.
+- [ ] An interrupted shell call reaches `onToolAfter` with `exitCode: null`, and a completed one with its exit code and `ms`.
+- [ ] An `onToolBefore` handler waiting on `ask` sees its signal abort when its session is interrupted, and the form is cancelled. A test covers this with a stub plugin context.
+- [ ] A shell call for which a handler returns `{ timeoutMs }` runs with that timeout when it is longer than the call's own or the default, and keeps its own otherwise. A call with `background: true` is left as it is. A test covers this with a stub plugin context.
+- [ ] A stop's jobs map by owner and kind: a shell the session owns counts in `shells`; a subagent, a job a Scout left running and any other kind count in `reports`. A table test covers this.
+- [ ] Each idle hook in flight sees its signal abort when its session is interrupted, including one still running from an earlier interrupted run, and an `ask` it waits on is cancelled. A test covers this with a stub plugin context.
+- [ ] A stop that arrives while the same session's earlier idle hook still runs aborts that hook's signal before its own handlers are called, with no `session.execution.interrupted` event delivered. A test covers this with a stub plugin context.
+- [ ] A prompt's `agent` is the agent `session.get` returns in the `prompt` hook, else config's `default_agent`, else `build`. A stop's `agent` falls back the same way, so a session with no agent still reaches `onIdle`. A notice's label reaches the host as the synthetic's `description`.
+- [ ] A transform of a host agent gets an `AgentDef` with no `prompt` or `permissions`. The `prompt` it returns follows the host's instructions once, in `selected` for the plan agent, and its `permissions` follow the host's rules. A test covers this with a stub plugin context.
+- [ ] A helper's session is created without `parentID` and with `metadata.omh.parentID`, and a hook and a usage update of that session report the parent as `parentID`, from a fresh adapter instance too. A test covers this with a stub plugin context.
+- [ ] `submit` is missing from a request outside a live helper's session after the `context` hook, and present with the helper's schema in its own. `execute` refuses a call from another session, and ends the helper as `failed` at `maxInvalid` refused submits.
+- [ ] Settling a helper removes its session, on each of the four outcomes.
+- [ ] Under a stub project rule that allows everything, a shell call from a transformed agent that its OMH rules deny is refused in `permission.evaluate`, with a message naming the command, and one they allow runs. A table test checks the wildcard match on the note's confined rules, including `git log` alone against `git log *`.
+- [ ] A shell call with `background: true` is refused in a helper's session and from an agent with a shell allowlist, and runs from the Conductor.
+- [ ] The supported OpenCode version range is pinned in `packages/opencode2/package.json`. #32 states it in the README.
+
+## Depends on
+- #4 feat(host): HostPort interface and in-memory fake
+- #5 spike: tool hooks, exit codes and tree-hash cost
+- #6 spike: idle edge, synthetic continuation and human gates
+- #7 spike: pinned entries, compaction, context hook and budget interrupt
+- #8 spike: read-only helper sessions, typed submit and Mermaid rendering
+
+Part of #1.
+'''

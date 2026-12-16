@@ -1,0 +1,95 @@
+key = "omh-62"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "4761b05e9354f44c7296306f8eed82a40d64763e"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): a push that leaves out the quest's own files is refused over them first"
+
+[[commits]]
+oid = "103be53e88ed7f3b760d1c826e6e5b59ec762358"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): a push refused over the quest's files is a question when made again"
+
+[[commits]]
+oid = "6247fef3f4b7375c4c34ca2d35171744ea83f198"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(graph): a push beside the user's own files ends its quest at the next stop"
+
+[[commits]]
+oid = "dd7c25015fee907b8eb0905eb9b5f0267670bd89"
+source = "maintainer"
+kind = "cleanup"
+note = "refactor(gate): the ship guard's judgement moves to ship-check.ts"
+
+[[commits]]
+oid = "ed77ec1e093a9526833155ecf0e7a637e76235d2"
+source = "maintainer"
+kind = "cleanup"
+note = "test(gate): only a refusal over files makes the next push a question"
+
+[[commits]]
+oid = "8f094bf7f8f27ecb7a40887eac8faf1e2cc552ee"
+source = "maintainer"
+kind = "cleanup"
+note = "docs(gate): when a push over the quest's files is refused, and when it is asked about"
+
+[[commits]]
+oid = "c50232eecd0257131be881a81e63d656cb8b6b51"
+source = "maintainer"
+kind = "cleanup"
+note = "test(gate): drop the ship guard's cases that another one covers"
+
+[[commits]]
+oid = "646eb205b31872d36acbb2fbf98428c54de570da"
+source = "maintainer"
+kind = "cleanup"
+note = "fix(gate): files that keep changing no longer refuse a push for good (repairs 103be53, which the review added, so it names no defect of the reviewed head)"
+
+[[commits]]
+oid = "d9a728c58618ecde1026d1298c071c2e5dfd9f10"
+source = "maintainer"
+kind = "cleanup"
+note = "fix(gate): a refusal over files counts only in its own quest (repairs 103be53, which the review added, so it names no defect of the reviewed head)"
+
+[[defects]]
+id = "D1"
+statement = "When the check failed on the work tree and the commit leaves out a file of the quest's, the push is refused with \"Run the check on it\". A run reads the work tree, so it can never give that commit a receipt: the same refusal comes back each time, and it never names the file."
+where = ["packages/core/src/gate/ship.ts:130", "packages/core/src/gate/ship.ts:110"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["4761b05e9354"]
+evidence = "Run at the reviewed head: the verdict was no-receipt with that text. The fix names the files."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "A file that changes during the quest counts as the quest's, whoever changed it. When the user edits their own notes meanwhile, or the check writes a report git does not ignore, every push is refused for good, and what is left is to commit the file or stash the user's work."
+where = ["packages/core/src/gate/ship.ts:129"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["103be53e88ed"]
+evidence = "The fix refuses once, then asks the user."
+ambiguous = true
+ambiguity = "The ask lists this case as not in scope."
+
+[[defects]]
+id = "D3"
+statement = "After a push beside the user's own uncommitted files, the next stop sees another tree than the one pushed and verifies work that has already shipped. After a yes to a red check, it asks the Conductor to fix what the user just accepted."
+where = ["packages/core/src/graph/edges.ts:34"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "tree"
+origin = "introduced"
+fixed_by = ["6247fef3f4b7"]
+evidence = "The edge compares the stop's tree with the pushed one, and the diff leaves the graph as it was."
+ambiguous = false
+ambiguity = ""

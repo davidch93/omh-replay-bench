@@ -1,0 +1,9 @@
+# The answer key of the Critic arm (#2): omh's own pull requests, each as it stood before its first review. README.md,
+# "Answer keys", says how an item is added.
+description = "omh's reviewed pull requests, each at its last commit before the first review, labelled with what the commits after it fixed."
+
+[policy]
+fixer_sources = ["maintainer"]
+# A reviewer of one diff is scored on what the diff shows. The other labels keep a finding that matches one of them
+# from counting as a false alarm.
+detectable_from = ["diff"]

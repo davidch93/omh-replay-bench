@@ -1,0 +1,166 @@
+key = "omh-42"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "cf19dacd472b2aa5d7b2ad269cff1f45671e7b04"
+source = "maintainer"
+kind = "cleanup"
+note = "perf(host): read a session's parent once, and each tool call once"
+
+[[commits]]
+oid = "40da829fa5a8865c6a1ae759f6dcd03d9c458bfa"
+source = "maintainer"
+kind = "cleanup"
+note = "refactor(host): create the live helpers before the hooks that read them"
+
+[[commits]]
+oid = "c1db3bafeb911c17e12f72168b47081f30598d2c"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(host): a command that fails says so, and debug mode releases a partial hold"
+
+[[commits]]
+oid = "1f8d8b9fb27b970f2f28847b0e103ca9950e5661"
+source = "maintainer"
+kind = "defect-fix"
+note = "feat(host): load only on the OpenCode releases the adapter supports"
+
+[[commits]]
+oid = "9cda7b41312082f8f74d6d40dc63296666441b46"
+source = "maintainer"
+kind = "cleanup"
+note = "docs: rule 6 lets an adapter check the host's release"
+
+[[commits]]
+oid = "5d092daadd60807dc27b6adfebb68e0211260114"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(host): an interrupt before a handler starts still aborts its signal"
+
+[[commits]]
+oid = "f84d6789aefe82f2be9c676513c3ad82be5a4b0e"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(host): a helper that fails on a host call reports the host's message"
+
+[[commits]]
+oid = "df7f0c73cbdea9d536a54aa0a3729bcd89a7bf30"
+source = "maintainer"
+kind = "cleanup"
+note = "test(host): await every rejection, and drop two tests that repeat others"
+
+[[commits]]
+oid = "1119fa1333d6222460f1f9510f44984f79d4bd3e"
+source = "maintainer"
+kind = "defect-fix"
+note = "docs: read the debug log without --path-format, and what sessions keep"
+
+[[commits]]
+oid = "fc3d032b77864337c0831e024507f9759aa8c2b0"
+source = "maintainer"
+kind = "defect-fix"
+note = "test(host): an interrupt cancels the ask a tool or idle handler waits on"
+
+[[defects]]
+id = "D1"
+statement = "ask checks its signal once, then awaits the event subscription before it adds the abort listener. An abort in between is lost: the form is still created, and it stays open with nothing left to cancel it, so the handler waits for an answer the user has no reason to give."
+where = ["packages/opencode2/src/ask.ts:35", "packages/opencode2/src/ask.ts:42"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["5d092daadd60"]
+evidence = "Run at the reviewed head with an abort during the subscription: the form was created and ask never settled."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "The signal of a tool call starts only after the call has been read, which awaits the host's session. An interrupt during that read aborts nothing, so the handler that then runs never learns the user stopped the session."
+where = ["packages/opencode2/src/hooks.ts:146", "packages/opencode2/src/hooks.ts:148"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["5d092daadd60"]
+evidence = "Run at the reviewed head with an interrupt during session.get: the handler's signal never aborted."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D3"
+statement = "A command whose handler throws shows the user nothing: the error goes only to the debug log and the reply becomes the empty string, so `/map` would look as if it had done nothing."
+where = ["packages/opencode2/src/host.ts:75"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["c1db3bafeb91"]
+evidence = "The fix replies that the command failed."
+ambiguous = true
+ambiguity = "The PR has a test that states this on purpose."
+
+[[defects]]
+id = "D4"
+statement = "observeHooks registers its hooks with Promise.all. When the host refuses one, the others stay registered with nothing to release them, and the `stop` it was handed never runs."
+where = ["packages/opencode2/src/debug.ts:50"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["c1db3bafeb91"]
+evidence = "Run at the reviewed head with one refused hook: 0 of the others released, and stop not called."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D5"
+statement = "A helper that fails on a host call reports the error's whole stack as its `failed` reason, through describe, where the ask wants the host's message."
+where = ["packages/opencode2/src/helpers.ts:103", "packages/opencode2/src/safety.ts:34"]
+class = "behaviour"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["f84d6789aefe"]
+evidence = "describe returns error.stack. The ask: \"with the host's message as the `failed` reason\"."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D6"
+statement = "Nothing checks which OpenCode release loads the plugin. Several hooks are experimental, so on an untested release the guards could stop holding with no word to the user."
+where = ["packages/opencode2/package.json:13"]
+class = "requirement-gap"
+severity = "medium"
+detectable_from = "ask"
+origin = "introduced"
+fixed_by = ["1f8d8b9fb27b"]
+evidence = "The ask has the criterion that the supported version range is pinned in the package's package.json. The fix refuses to load outside the range."
+ambiguous = true
+ambiguity = "The package pins the one version it was built against, which may be all the criterion means."
+
+[[defects]]
+id = "D7"
+statement = "No test shows that an interrupt cancels the form a tool or idle handler waits on, which two of the ask's criteria want."
+where = ["packages/opencode2/src/hooks.test.ts:137", "packages/opencode2/src/hooks.test.ts:275"]
+class = "missing-test"
+severity = "low"
+detectable_from = "ask"
+origin = "introduced"
+fixed_by = ["fc3d032b7786"]
+evidence = "The fix has both interrupt tests wait on host.ask."
+ambiguous = true
+ambiguity = "One test covers the abort and another the cancelled form, each alone."
+
+[[defects]]
+id = "D8"
+statement = "The smoke test reads the debug log through `git rev-parse --path-format=absolute`, which a git older than 2.31 echoes back, so its step prints a wrong path there."
+where = ["docs/how-to/smoke-test.md:40"]
+class = "behaviour"
+severity = "low"
+detectable_from = "external"
+origin = "introduced"
+fixed_by = ["1119fa1333d6"]
+evidence = "The fix drops the option. Finding it takes knowing how an old git treats it."
+ambiguous = false
+ambiguity = ""

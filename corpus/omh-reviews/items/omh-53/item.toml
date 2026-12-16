@@ -1,0 +1,93 @@
+key = "omh-53"
+repo = "davidch93/omh"
+head_ref = "feat/16-receipts"
+base_ref = "main"
+pre_review_head = "22892f9d76f5bd047899f02f26aea44efb11f146"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "a5a1e3aac8a87d4f34c4bcad9530ea8820f29500"
+
+# Issue #16 as it stood at the PR's first commit, 2026-12-14T18:24:16Z.
+[[quests]]
+id = "issue-16"
+ask = '''
+# feat(gate): receipts — resolve the check, witness runs, run once if none matches
+
+## Context
+The gate is a receipt, not a second run (Prior Incantato). The Conductor's own run of the project's check *is* the run, and OMH records it from the exit code the host reports. OMH runs the check itself only when no receipt matches the tree being verified.
+
+This replaces several 4.13 mechanisms: `run_evals`, the O.W.L. and N.E.W.T. grades, auto-arming, the pre-edit baseline run and the duplicate watch.
+
+## Scope
+**`packages/core/src/gate/check.ts`**: `resolveCheck(root, config)` returns the first of:
+1. `config.check`, if set.
+2. The first command under an `AGENTS.md` heading named *Validation*, *Checks*, *Check* or *Testing* (case-insensitive, any level): the first fenced code block, or else the first inline code.
+3. `undefined`, which means unverified.
+
+**`packages/core/src/gate/receipts.ts`**:
+- **`matches(command, check, checkMatch?)`** (review change 4) returns `"plain"`, `"piped"` or `false`. Normalize whitespace, then allow a leading `cd <dir> &&` only when `<dir>` resolves to `ctx.root` (#15), and a trailing `2>&1` or `>/dev/null`. The rest must equal the check, or match `checkMatch`: that is `"plain"`.
+  - **`"piped"`**: the same, then one pipe into `tail` with at most a line or byte count (`tail -40`, `tail -n 40`, `tail -c 2000`). It is the form agents use most, and without it OMH would run the check again at most stops. #5 measured `check 2>&1 | tail -40` reporting `tail`'s 0, and no payload field marks a pipe, so a piped run counts only when the host confirms `pipefail` was on (below). `tail` reads all its input and exits 0, so it can neither cut the check short nor fail a passing run. `head` can (it closes the pipe early), and so can `grep` (it exits 1 when nothing matches), so neither is accepted.
+  - Measured on 201 runs of this repo's own check in its Claude Code transcripts (2026-12-14, #1): 77% were `… 2>&1 | tail -N`, 13% piped into `grep`, 3% redirected to a file and 2.5% plain. Without this form almost no run would count. The `counted: false` rows (below) show whether `| grep` deserves a rule of its own: under `pipefail` an exit 0 still proves the check passed, but a `grep` that matches nothing turns a passing run into a fail.
+  - **Reject** any other `|`, `;`, `||`, a lone `&`, `$(`, backticks, `bash -c`, `sh -c`, and `tail -f`, `-F` or `--follow`.
+- **Only the Conductor's runs count**: both hooks below act only on a shell call with `call.agent === AGENT.conductor` and `call.cwd` equal to `ctx.root`. A Scout runs in the background while the Conductor edits, so the tree hashed after its run may not be the one it tested; the Conductor waits for its own run. A check run in a subdirectory, through the tool's working directory or a `cd`, is never a receipt.
+- **`onToolBefore`** on such a call: if `matches`, return `{ timeoutMs: config.checkTimeoutMs }`, with `pipefail: true` when it is `"piped"`.
+  - The shell tool's timeout defaults to 2 minutes. Past it the host moves the command to the background, where its exit code reaches no hook (#5), so a longer check would never give a receipt and `ensureReceipt` would run it again on the same tree.
+  - The adapter only ever raises the timeout, and leaves a call with `background: true` alone (#9).
+  - **`pipefail`** is a new `ToolChange` field (`host/types.ts`, #4): run this shell call with `pipefail` on, so a pipe reports the exit code of the first command that fails. #5 measured `set -o pipefail; sh -c 'exit 3' | tail -1` reporting 3. The adapter puts `set -o pipefail; ` before the command, which works because the host copies the hook's changes back into the call (#5), and only when it knows the host's shell is bash, zsh or ksh. #5 found the host runs the user's login shell: the adapter's entry reads it from the environment (rule 5), and the host check confirms the two agree. Under any other shell, such as fish, it leaves the command alone.
+  - `ToolResult` gains `pipefail: boolean`, true only when the adapter applied it to that call. The fake applies it unless a test turns its shell's `pipefail` off.
+  - `call.command` in `onToolAfter` stays the Conductor's own command, since the adapter reuses `onToolBefore`'s `ToolCall` (#9).
+- **`onToolAfter`** on such a call: if `matches` is `"plain"`, or `"piped"` with `result.pipefail` true, record `{ command, exit, tree, tail, ms, at, by: "agent", callId: call.id }` (`ReceiptSchema`, #10) through `runner.update`, and append a `receipt` trace row with `counted: true`.
+  - `tree` is `treeHash(ctx.root, { signal: ctx.signal })` (#11), taken *after* the run, so a check that fixes files records the fixed tree. If the hash fails, record nothing and write no row, since a row names its tree: a run with no tree is no receipt, and the stop facts tell the user once (#21).
+  - `exitCode: null` records nothing. #5 found three causes: the command moved to the background, a signal ended it, or the user interrupted it. There is no receipt for the tree, so `ensureReceipt` runs the check once at the stop instead of returning a failure. It appends a `receipt` row with `counted: false` and `reason: "no-exit"` (#14).
+  - `ms` is `result.ms`, as the host timed it (#5). `at` is `ctx.now()`.
+  - `tail` is the last `QUEST_LIMITS.tailChars` characters of `result.output`, counted in characters so a slice never splits one.
+  - Keep the latest `QUEST_LIMITS.receipts` (20): `save` refuses more. An older tree is checked again: one more run, never a wrong pass.
+  - Repeats are dropped by the scoped host (#15).
+  - **A run of the check that gives no receipt** records nothing in the state, and appends a `receipt` row with `counted: false`, `reason: "form"` and the tree hashed after it (#14). That is a `"piped"` run without `pipefail`, or a line that runs the check as one of its commands in a form `matches` rejects (`check; echo done`, `check || true`, `check | grep x`). Split the line on `&&`, `||`, `;` and `|`, as #19's `isShip` does, so the two can share the split. Without this row, #28 cannot see OMH running the check again on a tree the Conductor already checked.
+- **`passing(state, tree)`**: a receipt with `exit === 0` for exactly that tree.
+- **`ensureReceipt(state, tree, { signal, update })`**, called by the verify effect (#21) with that effect's `signal` and `update` (`LongEffectContext`, #15). The runner's pieces are built from `FeatureContext` before the runner exists, so they have no `ctx.runner`, and the effect's `update` queues behind the stop's dispatch instead of waiting on it:
+  1. A passing receipt for `tree` exists: return it.
+  2. Else a failing receipt for `tree` exists: return it without running again.
+  3. Else run the check once through `host.exec` in `ctx.root` with `checkTimeoutMs` and `signal`, record it with `by: "omh"` through `update`, and return it. A timeout or a null exit records `exit: null`, which fails.
+  4. No check resolves: return `{ status: "unverified" }`.
+- **`failureSignature(tail)`**: strip durations (`1.52s`, `00:01:52`), then hex runs of 7 or more characters, then the remaining digits, then hash the last 20 lines. The order matters: stripping digits first breaks the other two. The graph uses it to detect no progress.
+
+A claim in the agent's text never counts (invariant 4).
+
+**Known limit: submodules.** An edit inside a submodule does not change the tree hash (#11), since a commit records only the submodule's `HEAD`. So a receipt on the superproject's tree still matches after code in a submodule changed. It is rare in agent work: the field trial (#33) watches for it before OMH hashes submodules.
+
+In the same PR, sections 3 and 7 (invariant 4) of `docs/explanation/architecture.md` say which piped runs count, and the pipe row and section 3 of `docs/explanation/spikes/tool-hooks.md` point here.
+
+## Acceptance criteria
+- [ ] `resolveCheck`: config wins; an AGENTS.md heading with a fenced block, with inline code, and nested under another heading; no AGENTS.md gives unverified.
+- [ ] `matches` table test:
+  - plain: exact, extra spaces, `cd <root> && check`, `check 2>&1`
+  - piped: `check 2>&1 | tail -40`, `check | tail -n 40`
+  - rejected: `cd sub && check`, `check | head -40`, `check | grep FAIL`, `check | tail -f`, `check | tail -40 | sh`, `check; echo done`, `check || true`, `check &`, `bash -c "check"`
+  - a `checkMatch` regex accepts a wrapper script
+- [ ] The exact check with `call.cwd` in a subdirectory or another worktree records no receipt.
+- [ ] A receipt records the tree hashed **after** the run: a fake check that rewrites a file records the rewritten tree.
+- [ ] `ensureReceipt` runs the check at most once per tree, across repeated calls and two concurrent calls.
+- [ ] The same `onToolAfter` delivered twice through `start()` records one receipt.
+- [ ] A 21st receipt drops the oldest, and the state saves.
+- [ ] A matching call with `exitCode: null` records no receipt, and `ensureReceipt` then runs the check once.
+- [ ] `onToolBefore` returns `{ timeoutMs: checkTimeoutMs }`, with `pipefail: true` for a piped one, for the Conductor's matching run in the root, and nothing for any other call, a subdirectory, or the same command run by a Scout or the plan agent. Asserted with the fake's `emitToolBefore`.
+- [ ] A matching run by any agent but the Conductor records no receipt.
+- [ ] Two failing runs that differ only in timings give the same `failureSignature`.
+- [ ] A piped run with `result.pipefail` true records a receipt with the check's exit code. With it false, it records nothing, writes a `receipt` row with `counted: false` and `reason: "form"`, and `ensureReceipt` then runs the check once.
+- [ ] A matching call with `exitCode: null`, and a line that runs the check in a rejected form, each write a `receipt` row with `counted: false`, its reason and the tree.
+- [ ] The adapter puts `set -o pipefail; ` before the command only for a `pipefail` change under bash, zsh or ksh, and reports `pipefail: true` on that call's result alone. Under fish it leaves the command alone and reports false.
+- [ ] `bun run host-check` gains a check: a failing command piped into `tail -1` with a `pipefail` change reports the command's exit code, not 0, and `pipefail: true`.
+
+## Depends on
+- #11 feat(gate): git reads — tree hash, diff and diffstat against base
+- #10 feat(state): QuestState, config schema and run store
+- #4 feat(host): HostPort interface and in-memory fake
+- #14 feat(observability): events.jsonl — one row per transition
+- #15 feat(graph): effect runner — map host hooks to events and run effects
+
+Part of #1.
+'''

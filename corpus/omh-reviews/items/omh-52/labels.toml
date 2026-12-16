@@ -1,0 +1,90 @@
+key = "omh-52"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "6383c1f96fc7937dbf3c9963f32135279a77f4cd"
+source = "maintainer"
+kind = "cleanup"
+note = "refactor(runtime): a feature raises only shipped and budget"
+
+[[commits]]
+oid = "cad424c2284a3d4f285f2cc00f038bd5539911be"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(runtime): the user's next prompt frees a quest a thrown verify left stuck"
+
+[[commits]]
+oid = "244a4b671d6fad66ca265fa45a549561ad0360ef"
+source = "maintainer"
+kind = "defect-fix"
+note = "feat(runtime): a prompt at ready is held until its work shows"
+
+[[commits]]
+oid = "eff7d60cf27fbf5ffd048a4c3b8a4268fdec9f5e"
+source = "maintainer"
+kind = "cleanup"
+note = "fix(runtime): a verify or diagnose that throws at its call is freed by the next prompt (repairs cad424c, which the review added, so it names no defect of the reviewed head)"
+
+[[commits]]
+oid = "0505c8bd02bb0902f5dd85650887383c75073ad4"
+source = "maintainer"
+kind = "defect-fix"
+note = "docs: a prepare step that throws writes no fault row, and a quest at ready closes without a prompt"
+
+[[commits]]
+oid = "a5a1e3aac8a87d4f34c4bcad9530ea8820f29500"
+source = "maintainer"
+kind = "cleanup"
+note = "test(runtime): drop a retention constant the prune tests already hold"
+
+[[defects]]
+id = "D1"
+statement = "A verify or diagnose that throws writes a fault row and nothing more, so no join ever comes. The quest stays at that node, where a stop moves nothing and a prompt is only kept as a follow-up, so OMH verifies nothing for the rest of the session."
+where = ["packages/core/src/runtime/runner.ts:148", "packages/core/src/runtime/runner.ts:219", "packages/core/src/runtime/runner.ts:313"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["cad424c2284a"]
+evidence = "Run at the reviewed head: after one thrown verify, three more edits, stops and prompts left the quest at `verify`, with verify called once."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "RunnerParts says each piece may throw and the runner then writes a `fault` row. A `prepare` step runs outside that guard: one that throws rejects its dispatch and writes no row."
+where = ["packages/core/src/runtime/runner.ts:72", "packages/core/src/runtime/runner.ts:249"]
+class = "false-claim"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["0505c8bd02bb"]
+evidence = "apply awaits each prepare step with no catch around it. The fix corrects the claim."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D3"
+statement = "A prompt at `ready` always closes the quest and starts another. When the user answers a green with \"push it\", the push is then judged in a new quest with no change and no review, and one task counts as two."
+where = ["packages/core/src/runtime/runner.ts:303"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["244a4b671d6f"]
+evidence = "The fix holds the prompt until an edit or a push shows what it asked for."
+ambiguous = true
+ambiguity = "The ask's hook table prescribes it."
+
+[[defects]]
+id = "D4"
+statement = "dispatch takes any event from any feature, so a feature could raise the runner's own ones, such as `joined` or `answered`, and move a quest with no check run."
+where = ["packages/core/src/runtime/runner.ts:27", "packages/core/src/runtime/runner.ts:50"]
+class = "design-premise"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["6383c1f96fc7"]
+evidence = "The fix lets a feature raise only `shipped` and `budget`."
+ambiguous = true
+ambiguity = "The ask names this signature, and no feature raises the others."

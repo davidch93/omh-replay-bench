@@ -1,0 +1,128 @@
+key = "omh-53"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "93d67e320ed9af8461c53c02a3c5b542aad6250a"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): a failing run names the tree it started on, the Conductor's too"
+
+[[commits]]
+oid = "a2d4819e943e0f404ff8d5035ae615030ff12f24"
+source = "maintainer"
+kind = "defect-fix"
+note = "feat(gate): read the check from CLAUDE.md when AGENTS.md names none"
+
+[[commits]]
+oid = "1889a8e26b6c8ca248f4a51aafa53d2439dca64a"
+source = "maintainer"
+kind = "cleanup"
+note = "refactor(gate): read a shell line in one module"
+
+[[commits]]
+oid = "6881cc55c9246695e728d22c548a4ef5227634f6"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(host): log a change to a tool that is not the shell as such"
+
+[[commits]]
+oid = "5969ace55fc305c5c8fc31e85d3a0dca49c424ce"
+source = "maintainer"
+kind = "cleanup"
+note = "test(host-check): the model reads its own command, not the pipefail prefix"
+
+[[commits]]
+oid = "41c1a9177a0056cec49fbdffe75197216672b418"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(gate): take the check only from a shell block, and join a continued line"
+
+[[commits]]
+oid = "54d7a60d4cf9c125212d8eb990160ed8a188038e"
+source = "maintainer"
+kind = "defect-fix"
+note = "docs(gate): splitCommands splits inside a subshell too"
+
+[[commits]]
+oid = "d2ed49208a275456aa6ae1877123df137f95f105"
+source = "maintainer"
+kind = "cleanup"
+note = "test(host): assert the command a pipefail call runs, not the prefix constant"
+
+[[defects]]
+id = "D1"
+statement = "A check written over two lines with a trailing backslash is read as its first line alone, backslash included, so OMH runs a cut command and no run of the whole one is ever a receipt."
+where = ["packages/core/src/gate/check.ts:98"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["41c1a9177a00"]
+evidence = "Run at the reviewed head: `uv run ruff check . && \\` came back as the check."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "splitCommands says a subshell or `$(…)` stays inside the command that holds it. It splits inside both."
+where = ["packages/core/src/gate/commands.ts:13"]
+class = "false-claim"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["54d7a60d4cf9"]
+evidence = "Run at the reviewed head: `(cd x && git push)` gave `(cd x` and `git push)`."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D3"
+statement = "A run of the check by the Conductor that fails, and changes files on its way as a formatter does, is recorded as a failure of the tree it left. That tree may be the fixed one and was never checked. OMH's own runs record a failure under the tree they started on."
+where = ["packages/core/src/gate/receipts.ts:91", "packages/core/src/gate/receipts.ts:191"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["93d67e320ed9"]
+evidence = "The fix files a failing run under the tree it started on, whoever ran it."
+ambiguous = true
+ambiguity = "The ask has the tree hashed after the run, for every run."
+
+[[defects]]
+id = "D4"
+statement = "The check is taken from the first fenced block whatever its language, so a TypeScript or Python example under a Testing heading becomes the command OMH runs."
+where = ["packages/core/src/gate/check.ts:11", "packages/core/src/gate/check.ts:57"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["41c1a9177a00"]
+evidence = "Run at the reviewed head: `import { test } from 'bun:test';` came back as the check, ahead of the `bun test` in the text."
+ambiguous = true
+ambiguity = "The ask says the first fenced code block, and names no language."
+
+[[defects]]
+id = "D5"
+statement = "The log line for a change to a tool that is not the shell calls it a timeout, though a change can now ask for pipefail as well."
+where = ["packages/opencode2/src/hooks/tools.ts:173"]
+class = "false-claim"
+severity = "low"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["6881cc55c924"]
+evidence = "The fix reworded the line."
+ambiguous = true
+ambiguity = "Every change carries a timeout, so the line is never quite false."
+
+[[defects]]
+id = "D6"
+statement = "The check is read from AGENTS.md alone. OpenCode also loads CLAUDE.md as project instructions, so a project with only that file has no check, its work stays unverified and each push asks the user."
+where = ["packages/core/src/gate/check.ts:25"]
+class = "requirement-gap"
+severity = "medium"
+detectable_from = "external"
+origin = "introduced"
+fixed_by = ["a2d4819e943e"]
+evidence = "Found in OpenCode's own bundle. The fix reads CLAUDE.md second."
+ambiguous = true
+ambiguity = "The ask names AGENTS.md alone."

@@ -1,0 +1,63 @@
+key = "omh-50"
+repo = "davidch93/omh"
+head_ref = "feat/11-git-reads"
+base_ref = "main"
+pre_review_head = "0b23a3f13be95b67735a4803c12e05309598b59e"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "792541d96e3d235a07b81b865bcd719020101ea7"
+
+# Issue #11 as it stood at the PR's first commit, 2026-12-14T04:40:47Z.
+[[quests]]
+id = "issue-11"
+ask = '''
+# feat(gate): git reads — tree hash, diff and diffstat against base
+
+## Context
+Receipts, the ship guard, the Sorting Hat, the diff guards and the Critic all need the same few git reads. One module, tested against real git, lets them be built in parallel. Review change 9 (#1): the tree hash starts from a copy of the real index, so git's stat cache stays valid.
+
+## Scope
+`packages/core/src/git.ts`: every function is async and calls the `git` binary through `run` from `proc.ts`, with an argv array and a timeout (no git library). `run` keeps only the end of a long output (`truncated`). A read that is cut, such as a huge diff, returns an expected failure (`kind: "too-large"`). Never parse a cut diff.
+
+**Inherited environment.** `run` passes OpenCode's environment on, and OpenCode may carry `GIT_DIR`, `GIT_INDEX_FILE` or `GIT_WORK_TREE`, for example when it was started from a git hook. Each points git at another repo or index: an inherited `GIT_INDEX_FILE` replaces the answer of `--git-path index`, so `treeHash` would hash the wrong index. So every git call here, and `omhDir` in `paths.ts`, clears the variables `git rev-parse --local-env-vars` lists, as `git submodule` does. `RunOptions.env` can only add a variable today, so `proc.ts` gains a way to remove one. Tests already get that list cleared by the root preload, `test/clear-git-env.ts`.
+
+- **`treeHash(cwd)`**: the hash of the working tree as it would be committed. Untracked files are in, ignored files are out.
+  ```sh
+  DIR=$(mktemp -d)                                  # a directory: git rejects an empty index file
+  IDX=$(git rev-parse --git-path index)             # relative to cwd in the main worktree: resolve it
+  [ -f "$IDX" ] && cp "$IDX" "$DIR/index"           # a copy keeps the stat cache, so it is fast
+  GIT_INDEX_FILE="$DIR/index" git add -A -- .       # a missing index file counts as empty
+  GIT_INDEX_FILE="$DIR/index" git write-tree
+  rm -rf "$DIR"
+  ```
+  - No `--path-format=absolute`: before git 2.31 it is echoed back with exit 0. `--git-path index` answers relative to `cwd` in the main worktree and absolute in a linked one, so resolve it against `cwd`, as `omhDir` does.
+  - It never writes the real index or takes its lock.
+  - #5 measured 100 ms p50 on a 12 K-file repo and 149 ms on a 16.8 K-file clone of `golang/go`, against 0.7–1.1 s from an empty index. An empty index also gives a different tree when the repo tracks a file that matches `.gitignore`. So start empty only when no index file exists (a fresh `git init`), never as a fallback for a failed copy.
+  - **Stale stat cache: use the copy alone.** A formatter that rewrites files unchanged leaves stale stat data, and each copy then hashes every file again (1.2 s on the clone). A plain `git status`, which the Conductor runs several times a quest, refreshes the real index and ends it (#5). Keeping an OMH-owned index waits until the field trial (#33) measures tree hashes over 300 ms at p95.
+- **`headTree(cwd)`**: `git rev-parse HEAD^{tree}`, the tree a push sends. With no commit yet it returns `{ kind: "no-head" }`.
+- **`topLevel(cwd)`**: `git rev-parse --show-toplevel`, resolved through links. `start` uses it for `ctx.root` (#15).
+- **`baseRef(cwd, configured?)`**: the configured base if set, else the merge-base of `HEAD` and the default branch, else `HEAD`. Find the default branch without the network: `git symbolic-ref --short refs/remotes/origin/HEAD`, else `origin/main`, else `origin/master`.
+- **`diffStat(cwd, from, to)`**: `{ files: [{ path, added, deleted, status }], totalAdded, totalDeleted }`. `from` and `to` may be refs or tree hashes (`git diff <treeA> <treeB>` works on trees never committed). A binary file counts as one file with 0 lines.
+- **`diff(cwd, from, to, { paths?, context? })`**: the unified diff text.
+
+Plan files stay outside the work tree (#29), so no read here leaves a path out. In the same PR, drop the in-tree plan sentences from `docs/explanation/architecture.md` (section 6, last paragraph) and the glossary's tree-hash line.
+
+## Acceptance criteria
+- [ ] Tests build a real temp repo and cover: a clean tree, a modified file, a new untracked file, a deleted file, a gitignored file (excluded), a rename, and a binary file.
+- [ ] `treeHash` is stable: two calls with no change between give the same hash, and any content change gives a different one.
+- [ ] `treeHash` leaves `git status` and the real index unchanged, asserted in a test.
+- [ ] `treeHash` works in a fresh `git init` with files and no index yet.
+- [ ] On a clean tree, `treeHash` equals `headTree`, also in a repo that tracks a file matching `.gitignore`.
+- [ ] `diffStat` between two `treeHash` results matches the change made between them.
+- [ ] The linked-worktree case works.
+- [ ] With `GIT_DIR` and `GIT_INDEX_FILE` inherited and pointing at another repo, `treeHash`, `diffStat` and `omhDir` answer for the repo `cwd` names, and the other repo is unchanged.
+- [ ] A benchmark test, skipped in CI by default, prints `treeHash` timing on a generated 10 K-file repo with a dirty tree, once with a fresh stat cache and once after every file is touched.
+
+## Depends on
+- #2 chore: scaffold the v0 workspace (Bun, TypeScript, Biome, boundary test, one check command, CI)
+
+Part of #1.
+'''

@@ -1,0 +1,77 @@
+key = "omh-51"
+labeler = "an agent, from the PR's reviews and the commits that fixed them"
+
+[[commits]]
+oid = "d9907f0ce5ed632addb3df30b94350a2fadc16f7"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(observability): append never rejects, so no caller depends on the trace"
+
+[[commits]]
+oid = "1d68780e33cf9ae306fd6eba1bdfa1e412c457d3"
+source = "maintainer"
+kind = "defect-fix"
+note = "feat(observability): a start row, and the quest's totals on every transition"
+
+[[commits]]
+oid = "f5865df46e65f20b1ad618b53ebeafc6720d5668"
+source = "maintainer"
+kind = "scope"
+note = "feat(observability): a fault row for a stop's facts or an effect that failed"
+
+[[commits]]
+oid = "13870491f5d29b65e805f3f6927cbb1b9c422d7b"
+source = "maintainer"
+kind = "defect-fix"
+note = "fix(observability): read keeps a row appended after a write cut short"
+
+[[commits]]
+oid = "14abe828ed9f064787946ecb46891f302f910df2"
+source = "maintainer"
+kind = "cleanup"
+note = "docs: the trace's start and fault rows, its totals, and why append never throws"
+
+[[commits]]
+oid = "0ae12015015158967ab6d78bc6e43889d0a179e9"
+source = "maintainer"
+kind = "cleanup"
+note = "test(observability): the unknown-kind cases name no row the trace never had"
+
+[[defects]]
+id = "D1"
+statement = "append throws on an entry that breaks the schema, though it promises that no caller's control flow depends on the trace. A ship guard that writes its row before it refuses would throw that error instead of its refusal, and the host lets a call run when its handler throws anything else, so the push goes through."
+where = ["packages/core/src/trace.ts:189", "packages/core/src/trace.ts:171"]
+class = "behaviour"
+severity = "high"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["d9907f0ce5ed"]
+evidence = "Run at the reviewed head with quest 0: append rejected with a ZodError. The fix returns `failed`."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D2"
+statement = "A write that a crash cut short leaves a line with no newline. The next row is appended to that same line, which then parses as neither, so read drops the good row with the broken one."
+where = ["packages/core/src/trace.ts:268", "packages/core/src/trace.ts:287"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["13870491f5d2"]
+evidence = "Run at the reviewed head: of rows 1, a cut-short one and 3, read returned only row 1."
+ambiguous = false
+ambiguity = ""
+
+[[defects]]
+id = "D3"
+statement = "A quest that no later prompt closes leaves no row that says it started and none with its totals, so the metrics would leave out the last quest of every session."
+where = ["packages/core/src/trace.ts:50", "packages/core/src/trace.ts:141"]
+class = "requirement-gap"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["1d68780e33cf"]
+evidence = "The fix adds a `start` row and puts the totals on each transition."
+ambiguous = true
+ambiguity = "The ask fixes the list of rows and their fields, and has neither."

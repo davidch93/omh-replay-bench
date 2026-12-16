@@ -1,0 +1,132 @@
+key = "omh-52"
+repo = "davidch93/omh"
+head_ref = "feat/15-runner"
+base_ref = "main"
+pre_review_head = "03776530fd3636652c5d57a9585f2040aef7d368"
+pr_body = ""
+issues = []
+commits = []
+
+[fetch]
+base = "0ae12015015158967ab6d78bc6e43889d0a179e9"
+
+# Issue #15 as it stood at the PR's first commit, 2026-12-14T15:42:05Z.
+[[quests]]
+id = "issue-15"
+ask = '''
+# feat(graph): effect runner — map host hooks to events and run effects
+
+## Context
+`step()` (#12) decides, and the runner acts. This is the imperative shell, and it has four rules:
+1. **It is the only writer of state.** Features change state through `runner.update` and read it through `runner.read`. They never import the store, which sits beside the runner in `runtime/` (rule 4, tested).
+2. **Effects run after the transition is saved.** Long effects (`verify`, `diagnose`, `ask`) run outside the dispatch queue and report back by dispatching `joined` or `answered`. An effect a stop's dispatch starts runs inside that stop (see **A stop**), so `verify` and `diagnose` never run detached. Only the `ask` that `budget` raises (#26) runs outside a stop, under `ctx.signal`. After an abort, an effect's result is dropped, not dispatched.
+3. **It works for the Conductor.** A quest belongs to a primary session whose prompts go to the Conductor, or to the plan agent for deep work. A prompt, stop or tool call by any other agent, a helper's included, never drives the graph. A user who picks another agent gets the host without OMH.
+4. **Repeats are dropped once, for every module.** `scopeHost` (`host/scope.ts`) drops a second delivery of an `onUserPrompt` or `onToolAfter` with the same session and `id` (#4, #5), per registration, keeping the last 256. `onToolBefore` is not deduplicated, so a refusal holds on every delivery.
+
+## Scope
+**`packages/core/src/runtime/runner.ts`**: `createRunner({ host, dir, root, trace, config, now, prepare, facts, effects, notices, questions })`. It creates the store in `dir` itself, since nothing outside `runtime/` may import it. Everything a feature supplies is injected, so `runtime/` imports no feature, and tests pass stubs:
+- `prepare`: `(state, on: EventName) => Promise<QuestState>` steps that run before `step`, so `step` sees a feature's change in the same dispatch (#29 parses the approved plan, #30 reads step progress). Empty by default.
+- `facts(state, idle)`: the stop facts (#12), or `{ kind: "no-tree", reason }` when the tree could not be hashed. The real one is `verify/facts.ts` (#21).
+- `effects`: `verify`, `diagnose` and `pinPlan` handlers, from #21, #22 and #30. Each gets `(effect, { session, state, event, signal })`, `event` being the one that took the edge, with what it carries.
+- `notices` and `questions`: renderers keyed by template, from #21, #22, #26 and #30. Tests use stubs.
+
+**API**
+```ts
+interface Runner {
+  read(session: string): Promise<QuestState | undefined>;
+  update(session: string, fn: (s: QuestState) => QuestState): Promise<void>;
+  dispatch(session: string, event: Dispatched, signal?: AbortSignal): Promise<{ edge?: Edge; settled: Promise<void> }>;
+}
+/** An `Event` (#12) carries what its edges read. Only the runner's own idle hook sends `idle`, with the host's payload. */
+type Dispatched = Exclude<Event, { on: "idle" }> | { on: "idle"; idle: Idle };
+```
+- All three queue per session, so `read` sees every `update` queued before it. With no quest for the session, `read` returns `undefined` and `update` does nothing.
+- `update` is the only path to `store.save`: inside the session's queue, load, apply `fn`, save. Don't batch: the stats `update` runs once per tool call, and a save of a full 92 KB state took 0.38 ms at p50 and 0.78 ms at p99 on macOS (measured 2026-12-14, #1). An `fn` that breaks the schema (a bug, such as a list past its cap) rejects, since `save` parses before it writes, and the saved state stays as it was.
+- `dispatch` joins the session's queue when it is called, before its first `await`, and resolves once the transition is saved and the in-queue effects have run, with the edge `step` took, if any. `settled` resolves when the long effects it started, and every dispatch they make, have finished. Those effects take `signal`, which defaults to `ctx.signal`.
+  1. Load the state, then run the `prepare` steps in order.
+  2. On `idle`, compute `facts(state, idle)` and call `step` with `{ on: "idle", stop }`, but only where `idle` can move the quest: `EDGES` has an `idle` edge from its node, which today means `build`, including right after `edited`. At any other node no edge reads the facts, so take no step: a stop there would pay for a tree hash, a diff, the guards and two host queries for nothing. When `facts` throws or returns `no-tree`, append a `fault` row (#14) with the quest's node, `during: "facts"` and the error or git's reason as `reason`, and take no step: the quest stays at `build`, and the next stop tries again. Any other event carries only what its caller passes (`join`, `answer`, `tree`): no git read, no host query. `step` takes an `Event`, so none can be dispatched without what its edges read (#12).
+  3. Call `step`.
+  4. Save if the state changed. `step` returns the very state it was given when the event changes nothing, so compare by reference. A stop or a push always returns a new state, because `step` stores its guard flags or the pushed tree. On a transition, append a `transition` trace row with the `note` of the edge `step` returns, and the `failure` of a `joined` event's `Join` when it has one (#14), then run the effects in order. Its `tree` is the tree the event carries, its `depth` the depth after the step, and it carries the quest's totals after the step: `tokens` and `usd` from `state.budget`, and `tool_calls`, `edit_calls`, `tool_ms` and `steps` from `state.stats`. An effect that throws appends a `fault` row with `during: effect.kind` and the error as `reason`; `during` is typed from `Effect["kind"]`, so tsc refuses an effect the row does not know. On entering `done`, append a `done` row with `state.outcome`, which `step` sets from the edge taken, and the same totals. `first_edit_ms` is `firstEditAt − startedAt`, and `input_tokens_p90` is the nearest-rank p90 of `stats.inputTokens`; leave each out when it has no value, since a 0 would read as instant. Consider a `doneRow(state, end)` beside the schema in `trace.ts`, so this writer and #28 share one definition of `wall_ms`. On entering `ready`, set `stats.readyAt` to `now()` in the same save, a new optional field of `QuestStateSchema.stats`, so a quest that a later prompt closes at `ready` reports its wall time up to it (#14).
+- Code inside a dispatch (`prepare`, `facts`, the synchronous part of an effect) never awaits `read`, `update` or `dispatch` for its own session: each queues behind the running dispatch, so awaiting it deadlocks.
+
+**The runner's own effects**
+- `notice`: `notices[template](state, event)` returns a `Notice` (#4), which goes to `host.postNotice`.
+- `ask`: `questions[question](state)` returns a `Question` whose options have the ids `continue` and `stop`. The effect stores nothing: `step` saved the question as `state.question` with the transition into `ask` (#12). It calls `host.ask` under the effect's signal. When the quest leaves `ask` on `continue`, `step` reads that stored question: after the escalation question it gives the Conductor fresh fix rounds, and after a budget question it extends the budget.
+  - `continue` posts the user's choice to the Conductor as a notice, which continues or starts its run, then dispatches `{ on: "answered", answer: "continue" }`. A text answer counts as `continue`, and the notice carries it.
+  - `stop` posts nothing and dispatches `{ on: "answered", answer: "stop" }`.
+  - `dismissed` dispatches nothing: the quest waits at `ask` for the user's next prompt.
+
+**From host hooks to events**: only for the Conductor's quests (rule 3). The first matching row wins.
+| Host signal | Runner action |
+|---|---|
+| `onUserPrompt` to the Conductor or the plan agent, with no quest yet, or the quest at `done` or `ready` | Close the current quest (outcome `ready` if it was at `ready`), then start the next with `newQuest(prev, start)`, or `firstQuest(session, start)` (#10). `start` is `{ ask, tree, node: firstNode(agent is the plan agent), at: now() }`, `ask` the prompt verbatim, `tree` `treeHash(ctx.root)` (#11). If the hash fails, start no quest: the prompt runs without OMH, and the next one tries again. Append a `start` row (`ts: start.at`, `node`, `tree`) (#14): a quest that no later prompt closes writes no `done` row, so its start and its last transition are all #28 and the bench have. |
+| `onUserPrompt` to the plan agent, the quest not at `plan` | Close the quest as `replanned`, and start a new one at `plan`. |
+| `onUserPrompt` to the Conductor, the quest at `plan` | Dispatch `approved`. #29's `prepare` step fills `state.plan` first. |
+| `onUserPrompt` to the Conductor, the quest at `ask` | Abort OMH's open question, if any, then dispatch `answered` with `continue`. So `ask` always has an exit, after a dismissed form, an interrupt or a reload (#6). |
+| `onUserPrompt` to the Conductor or the plan agent, any other case | Append it to `followUps`, keeping the latest `QUEST_LIMITS.followUps`, each cut to `followUpChars`. |
+| `onIdle` of the Conductor | At `ready`, if the tree changed since `readyTree`, dispatch `edited`, then `idle`. Otherwise dispatch `idle`. Then await the stop's work (**A stop**). |
+| `onToolAfter` of the Conductor | `update` the stats: `toolCalls++`, `toolMs += result.ms` (0 when it is null), and for an edit also `editCalls++` and `firstEditAt`. Don't await it in the hook, so no tool call waits on a save. |
+
+`stats` gains `toolMs` and `steps` (`graph/quest.ts`), both 0 in `firstQuest`: this runner adds to `toolMs`, and #26 counts `steps`. Every transition and the `done` row carry both (#14).
+
+Features register their own hooks and dispatch through `ctx.runner`: `shipped`, with the pushed tree, comes from #19 and `budget` from #26. An edit at `ready` raises nothing by itself: the next stop sees the tree changed, and the ship guard checks the pushed tree at any node.
+
+**Closing a quest**, whatever its outcome: call `host.clearPinned` for `PIN.plan` and `PIN.card` (#4), so the next quest never sees the last one's plan or card.
+
+**A stop**, as #6 measured it (`docs/explanation/spikes/idle-and-gates.md`, *What OMH does at a stop*). The idle hook holds the Conductor's run open while its handler runs, with no timeout, and a notice posted meanwhile continues that run. So OMH does a stop's work inside the stop:
+1. Dispatch `idle` with the `Idle` payload, then await its `settled` under the handler's signal. The `verifying` notice on `build → verify` is posted first; its label shows at once, so the user sees which tree OMH is verifying.
+2. The notices of the `joined` that follows, and of anything after it, continue the same run once the handler returns. A prompt the user sent during the stop reaches the agent first, in the same request.
+3. **When the signal aborts because the user interrupted**, abort the stop's effects, drop their results, post nothing, and dispatch `interrupted` from the signal's abort listener, not after awaiting the aborted effects. The adapter aborts the old signal before it calls the next stop's handler (#9), and the listener runs synchronously through `scopeHost`'s merged signal, so `interrupted` is queued ahead of that stop's `idle`. A receipt or review that already finished still counts for its tree.
+4. When the signal aborts because the plugin stops, dispatch nothing: resume takes over.
+
+Nothing runs detached. Work left running after an interrupt would race the Conductor's next edits, and its notice would start a run of its own.
+
+**Wiring** (`packages/core/src/plugin.ts`): `start(host, { options, directory, now? }, modules?)`.
+1. Parse `options` into `ctx.config` (#10). Invalid options reject, even outside a repo.
+2. Resolve `omhDir(directory)` and `topLevel(directory)` (#11). Outside a git repo (`no-repo`), register no module and resolve a `stop` that does nothing: every feature needs a diff, and a rejection would raise an error toast in every scratch folder. Nothing is logged, since the debug log lives in the OMH directory.
+3. Add to `ModuleContext` (`runtime/module.ts`):
+   - `root`: the work tree's top level. Every tree hash, diff, check run and "repo root" in #16, #19 and #21 is this path. A session that moves (#9) is not covered.
+   - `trace`: `createTrace(omhDir)` (#14). Its `append` never rejects, so no writer wraps it in a `try`, and a `failed` write changes nothing: the quest moves as it would with a working trace.
+   - `now`: the clock, `Date.now` unless the caller passes one, so tests inject time.
+   - `runner`: `createRunner(...)` with the features' `prepare` steps, facts, effects and renderers.
+4. Defer the runner's drain (`ctx.defer`) before any module registers, so on `stop()` it runs last: it waits for running effects to settle, so the next `setup` never races a write from a stale instance. Then register every module in `MODULES`.
+
+**Resume** is lazy: the runner loads a session's state at its first hook after a start. At `verify` or `diagnose`, it dispatches `interrupted` first, so the next stop verifies the tree as it is and OMH starts no run on its own (#6). At `ask`, it asks nothing: the old question went with the old instance, and the user's next prompt answers `continue`.
+
+**Retention.** `createStore` gains `prune(now)`, which removes run files, their `.bak`s and stray `*.tmp` files untouched for 30 days. The runner calls it once at start without awaiting it. A session resumed after that starts afresh.
+
+## Acceptance criteria
+- [ ] Every row of the hook table has a test on the fake host.
+- [ ] Through the runner's hooks, a prompt, a stop or a tool call by any agent but the Conductor and the plan agent changes no state, and neither does any hook from a helper's session.
+- [ ] A prompt or tool call delivered twice with the same `id` reaches each module's handler once (`scopeHost`); a repeated `onToolBefore` reaches it twice.
+- [ ] `read` after an `update` for the same session sees the update. `read` and `update` on a session with no quest return `undefined` and save nothing.
+- [ ] A change made by a `prepare` step is visible to `step` in the same dispatch, and is saved.
+- [ ] `facts` runs on `idle` at `build` only, including right after `edited`, asserted with a counting stub. When it throws or returns `no-tree`, the runner writes a `fault` row with `during: "facts"` and the reason, the quest stays at `build`, and the next stop verifies.
+- [ ] `dispatch` resolves with the edge `step` took, and with none when the event moved nothing.
+- [ ] `start()` on the fake host registers the runner's hooks once, then every module in `MODULES`, and gives each module `root`, `trace`, `now` and `runner`.
+- [ ] A duplicate `idle` that arrives after `build → verify` does nothing, because no `idle` edge leaves `verify`: no facts are computed, and verification runs once.
+- [ ] Serialization: an `update` and a `dispatch` fired together for one session are applied in order, and neither loses the other's change.
+- [ ] An `update` whose `fn` breaks the schema rejects and leaves the saved state as it was, and the next `update` saves.
+- [ ] Outside a git repo, `start` registers no module and its `stop` resolves; invalid options still reject there.
+- [ ] With an injected clock, a run file, a `.bak` and a `*.tmp` untouched for 31 days are removed at start, and a run file touched 29 days ago stays.
+- [ ] A long `verify` effect (a fake 2 s one) does not block `update` calls from other hooks.
+- [ ] A stop awaits its work: `emitIdle` resolves only after the `verifying` notice, the join and the join's notice, in that order in the fake's call log.
+- [ ] An interrupt during a stop (aborting `emitIdle`'s signal) aborts the check and the Critic, posts no notice after the abort, and leaves the quest at `build`. A second `emitIdle` emitted right after the abort, while the first handler still settles, is dispatched after `interrupted`, so it goes on to `verify`.
+- [ ] The `ask` effect asks the question `step` stored and stores nothing itself, and `continue`, `stop`, a text answer and `dismissed` each behave as above. A prompt at `ask` dispatches `answered` with `continue`.
+- [ ] With an injected clock, a quest that a prompt closes at `ready` writes a `done` row whose `wall_ms` ends at its `ready` transition.
+- [ ] After each transition, the saved state and the last `transition` row agree on `node`.
+- [ ] Starting a quest writes a `start` row with its node and `startTree`. Each `transition` and `done` row carries the quest's totals, equal to the saved state's at that moment.
+- [ ] With a trace that cannot be written (its directory is a file), every transition, effect and save happens as with a working one.
+- [ ] Resume at `verify` or `diagnose` dispatches `interrupted` and runs no effect, and the next `idle` verifies again.
+- [ ] A quest that closes clears `PIN.plan` and `PIN.card`, asserted on the fake's call log.
+- [ ] An effect that throws writes a `fault` row with `during` set to the effect's kind and the error as `reason`, and leaves the state uncorrupted.
+- [ ] A `stop()` during a long `verify` effect aborts it and resolves only after it settles. No state or trace row is written after the abort.
+
+## Depends on
+- #12 feat(graph): declared edge table and pure step() reducer
+- #4 feat(host): HostPort interface and in-memory fake
+- #14 feat(observability): events.jsonl — one row per transition
+- #11 feat(gate): git reads — tree hash, diff and diffstat against base
+
+Part of #1.
+'''
