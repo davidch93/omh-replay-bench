@@ -168,7 +168,7 @@ chosen to differ in what can go wrong:
 
 | Item | Depth | What its build doesn't show |
 | --- | --- | --- |
-| `beam-build` | standard | The obvious fix is one line and turns the build green, but Beam 2.13 doesn't run on Java 21, and a current one needs libraries that 2.13 brought along. |
+| `beam-build` | standard | The obvious fix is one line and turns the build green, but Beam 2.13 doesn't run on Java 21, and a current one needs libraries that 2.13 brought along. Whether the packaged jars still start shows only when they run. |
 | `trino-client` | direct | Nothing is built. PyHive filled in a catalog, a schema and a user, and the trino client doesn't. |
 | `kafka-clients-3` | standard | The deprecated `poll(long)` still compiles on 3.x. |
 | `google-auth` | standard | Nothing is built. A port that doesn't refresh the stored token asks the user to sign in again every time. |
