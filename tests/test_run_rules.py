@@ -51,7 +51,10 @@ def test_a_stream_tallies_its_steps_reply_errors_and_each_leak_once_whatever_its
             type="tool_use",
             session="ses_1",
             tool=ToolCall(
-                name="read", input='{"command": "cat /SRV/FIELD/y"}', reads="cat /SRV/FIELD/y", output="/data/x/corpora"
+                name="shell",
+                input='{"command": "cat /SRV/FIELD/y"}',
+                reads="cat /SRV/FIELD/y",
+                output="/data/x/corpora",
             ),
         ),
         Event(type="text", session="ses_1", text="first"),

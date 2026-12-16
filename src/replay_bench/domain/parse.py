@@ -236,8 +236,7 @@ def parse_verdict(value: object, path: PurePath) -> Verdict:
 def parse_arm(value: object, path: PurePath) -> Arm:
     """An arm, from its decoded TOML. An arm with no `[omh]` runs OpenCode alone. A brief shape that is not its role's
     is refused, and so is a critic with anything but an omh commit, whose host loads no plugin, and a quest with no
-    model pin. A `bundle` path is kept
-    as written: `config.load_arm` resolves it. Raises `FormatError`."""
+    model pin. A `bundle` path is kept as written: `config.load_arm` resolves it. Raises `FormatError`."""
     doc = _Object.of(value, path, "")
     doc.only("name", "role", "brief", "host", "omh", "model", "limits")
     host = doc.table("host")

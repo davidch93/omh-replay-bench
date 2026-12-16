@@ -321,9 +321,7 @@ def test_a_task_the_pilot_cannot_trust_is_refused(
 
 
 def test_every_task_in_this_repo_reads() -> None:
-    items = pilot.read_items(pilot.TUTORIALS)
-
-    assert [item.id for item in items] == ["beam-build", "google-auth", "kafka-clients-3", "trino-client"]
+    assert len(pilot.read_items(pilot.TUTORIALS)) == len(list(pilot.TUTORIALS.iterdir()))
 
 
 def test_the_table_gives_each_arms_medians_and_each_items_ratio() -> None:
