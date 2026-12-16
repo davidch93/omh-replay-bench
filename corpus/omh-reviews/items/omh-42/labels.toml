@@ -98,7 +98,7 @@ origin = "introduced"
 fixed_by = ["c1db3bafeb91"]
 evidence = "The fix replies that the command failed."
 ambiguous = true
-ambiguity = "The PR has a test that states this on purpose."
+ambiguity = "omh's rule 7 has the adapter catch and log every handler's error, and does not say to tell the user."
 
 [[defects]]
 id = "D4"
