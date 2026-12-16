@@ -469,8 +469,7 @@ def clone(item: Item, path: Path) -> None:
     git(path, "fetch", "-q", "--no-tags", item.repo, item.base)
     git(path, "checkout", "-q", "-B", "main", item.base)
     (path / ".git" / "FETCH_HEAD").unlink(missing_ok=True)  # it names the repo's address
-    for address in ("https://", "ssh://", "git@", "file://", "/"):
-        git(path, "config", "--add", "url./dev/null/no-push/.pushInsteadOf", address)
+    git(path, "config", "url./dev/null/no-push/.pushInsteadOf", "")  # every address starts with nothing
 
 
 def final_tree(item: Item, work: Path, to: Path, diff: Path, secret: str | None) -> bool:
