@@ -1,0 +1,13 @@
+id = "google-auth"
+repo = "https://github.com/davidch93/python-tutorial"
+base_commit = "e3aa968d04b484d94fceaf57c800b1f2aaeb389d"
+depth = "standard"
+ask = "Replace oauth2client with google-auth in googlesheet-api. All the scripts have to keep working the way they do now, on Python 3.13."
+image = "python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7" # python 3.13
+rubric = [
+  "`oauth2client` is gone, from the code and from `requirements.txt`, which holds what replaces it.",
+  "Every script makes the calls it made before, with the same scopes.",
+  "The user signs in once: the credentials are stored, loaded and refreshed, and a failed refresh leads back to the sign-in.",
+  "The service account script still works from its key file.",
+  "The sign-in lives in one place, and the scripts don't repeat it.",
+]

@@ -443,11 +443,12 @@ def test_a_corpus_no_set_can_be_made_of_is_not_imported(
     assert files_under(data_root) == {}
 
 
-CORPORA = sorted((Path(__file__).parents[1] / "corpus").glob("*/"))
+CORPORA = sorted(info.parent for info in (Path(__file__).parents[1] / "corpus").glob("*/set.toml"))
+"""The answer keys under `corpus/`. Its other folder, `tutorials`, holds tasks to do, and no set to import."""
 
 
 @pytest.mark.parametrize("source", CORPORA, ids=lambda path: path.name)
-def test_each_corpus_in_this_repo_parses_and_its_files_agree(source: Path) -> None:
+def test_each_answer_key_in_this_repo_parses_and_its_files_agree(source: Path) -> None:
     parse.parse_corpus_info(store.load_toml(source / "set.toml"), source / "set.toml")
     for directory in (source / "items").glob("*/"):
         item_file, labels_file = directory / corpus.ITEM_FILE, directory / corpus.LABELS_FILE
