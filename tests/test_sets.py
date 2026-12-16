@@ -4,6 +4,7 @@ and refuses. Every kit and corpus here is synthetic, built around a real clone (
 test's: the corpora this repo holds."""
 
 import json
+import shutil
 import tomllib
 from pathlib import Path
 
@@ -324,6 +325,13 @@ def rewrite(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
+def commit_later_work(source: Path) -> None:
+    """A commit on `main` of the clone `source`'s repo is taken from, after every commit its items name."""
+    local = str(source.parents[1] / "fields" / "widgets")
+    git("-C", local, "switch", "-q", "main")
+    git("-C", local, "commit", "-q", "--allow-empty", "-m", "later work")
+
+
 def test_a_corpus_imports_as_a_set_the_check_passes(
     source: Path, data_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -354,14 +362,27 @@ def test_importing_an_unchanged_corpus_again_writes_nothing_though_its_repo_move
     bench("sets", "import", "corpus", source, "reviews")
     created = capsys.readouterr().out
     before = snapshot(data_root)
-    local = str(source.parents[1] / "fields" / "widgets")
-    git("-C", local, "switch", "-q", "main")
-    git("-C", local, "commit", "-q", "--allow-empty", "-m", "later work")
+    commit_later_work(source)
 
     assert bench("sets", "import", "corpus", source, "reviews") == cli.Exit.OK
 
     assert capsys.readouterr().out == created.replace("created", "unchanged")
     assert snapshot(data_root) == before
+
+
+def test_one_corpus_gives_one_content_hash_though_its_repo_moved_on(
+    source: Path, data_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bench("sets", "import", "corpus", source, "reviews")
+    commit_later_work(source)
+    bench("sets", "import", "corpus", source, "later")
+    capsys.readouterr()
+
+    bench("sets", "check", "reviews")
+    first = content_line(capsys)
+    bench("sets", "check", "later")
+
+    assert content_line(capsys) == first
 
 
 def test_importing_a_changed_corpus_onto_its_set_is_refused(source: Path, data_root: Path) -> None:
@@ -394,24 +415,41 @@ def test_a_corpus_that_gives_a_fix_away_or_names_no_commit_is_not_imported(
     assert files_under(data_root) == {}
 
 
-def test_a_corpus_whose_repo_has_no_clone_here_is_not_imported(
-    source: Path, data_root: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("fault", "said"),
+    [
+        ("no-clone", "no clone of gadgets under the config's [fields] roots"),
+        ("two-branches", "widgets-13: the set holds one branch of widgets, main, not release"),
+        ("no-item", "holds no item under items/"),
+    ],
+)
+def test_a_corpus_no_set_can_be_made_of_is_not_imported(
+    source: Path, data_root: Path, caplog: pytest.LogCaptureFixture, fault: str, said: str
 ) -> None:
-    rewrite(source / "items/widgets-12/item.toml", "example/widgets", "example/gadgets")
+    item = source / "items/widgets-12"
+    match fault:
+        case "no-clone":
+            rewrite(item / "item.toml", "example/widgets", "example/gadgets")
+        case "two-branches":
+            shutil.copytree(item, source / "items/widgets-13")
+            rewrite(source / "items/widgets-13/item.toml", 'key = "widgets-12"', 'key = "widgets-13"')
+            rewrite(source / "items/widgets-13/item.toml", 'base_ref = "main"', 'base_ref = "release"')
+        case _:
+            shutil.rmtree(item)
 
     assert bench("sets", "import", "corpus", source, "reviews") == cli.Exit.FOUND
 
-    assert "no clone of gadgets under the config's [fields] roots" in caplog.text
+    assert said in caplog.text
     assert files_under(data_root) == {}
 
 
-CORPORA = sorted((Path(__file__).parents[1] / "corpus").iterdir())
+CORPORA = sorted((Path(__file__).parents[1] / "corpus").glob("*/"))
 
 
 @pytest.mark.parametrize("source", CORPORA, ids=lambda path: path.name)
 def test_each_corpus_in_this_repo_parses_and_its_files_agree(source: Path) -> None:
     parse.parse_corpus_info(store.load_toml(source / "set.toml"), source / "set.toml")
-    for directory in (source / "items").iterdir():
+    for directory in (source / "items").glob("*/"):
         item_file, labels_file = directory / corpus.ITEM_FILE, directory / corpus.LABELS_FILE
         item = parse.parse_item(store.load_toml(item_file), item_file)
         labels = parse.parse_labels(store.load_toml(labels_file), labels_file)
