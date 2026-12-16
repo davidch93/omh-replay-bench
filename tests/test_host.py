@@ -26,6 +26,7 @@ from replay_bench.adapters import host as host_adapter
 from support import (
     OPENCODE,
     OTHER_KEYS,
+    PIN,
     PLANTED_KEY,
     PLANTED_TOKEN,
     Machine,
@@ -470,6 +471,19 @@ def test_a_critics_host_stages_its_omh_commit_and_loads_no_plugin(
     hosts.arm.write_text(hosts.arm.read_text(encoding="utf-8").replace(first, second), encoding="utf-8")
     assert bench("host", "check", "example") == cli.Exit.FOUND
     assert f"host example: omh-differs: staged commit {first[:12]}, arm commit {second[:12]}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("omh", "agent"), [(True, "conductor"), (False, "build")])
+def test_a_quests_model_pin_is_on_the_agent_a_user_talks_to(hosts: Machine, omh: bool, agent: str) -> None:
+    hosts.on_quest()
+    if not omh:
+        text = hosts.arm.read_text(encoding="utf-8")
+        hosts.arm.write_text(text[: text.index("[omh]")] + text[text.index("[model]") :], encoding="utf-8")
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    written = json.loads((hosts.home() / "config" / "opencode" / "opencode.jsonc").read_text(encoding="utf-8"))
+    assert ("plugins" in written, written["agents"]) == (omh, {agent: {"model": PIN}})
+    assert bench("host", "check", "example") == cli.Exit.OK
 
 
 def test_up_loads_the_tree_another_host_placed_while_it_staged_the_same_commit(hosts: Machine) -> None:

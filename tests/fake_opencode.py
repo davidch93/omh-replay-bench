@@ -3,8 +3,9 @@
 It answers `--version`, and `serve --hostname 127.0.0.1 --port 0` as OpenCode 2.5.1 does in the ways `bench host`
 relies on: it creates the store with its `credential` table, writes the listening line, takes basic auth against
 `OPENCODE_PASSWORD`, serves `/api/plugin`, `/api/agent` and `/api/model` for the directory a request names, from what
-the host's config asks for (its plugins under 2.5's `plugins` key), and answers `POST /api/session/<id>/interrupt`. It
-also answers `run`, as `bench run` calls it, with the events `--format json` streams.
+the host's config asks for (its plugins under 2.5's `plugins` key), lists at `/api/session` the sessions of the runs
+made in a directory, and answers `POST /api/session/<id>/interrupt`. It also answers `run`, as `bench run` calls it,
+with the events `--format json` streams.
 
 `fake.json` beside the real file sets its version, and may plant a host that differs, read again on every request:
 - `model`: the model each role's agent is served with, whatever the config pins;
@@ -102,6 +103,9 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
     finding:
     - `gh`: arguments the role runs `gh` with, in its directory, its output streamed as a shell call's;
     - `tool`: a tool call's input, streamed before the steps;
+    - `files`: files the role writes, each path's text;
+    - `question`: what the role's own question is answered with, streamed as a failed `question` call;
+    - `subagent`: the tokens of a session the role starts, which the stream doesn't show;
     - `steps`: each step's `cost` and `tokens`;
     - `sleep`: seconds to sleep after the first step, once `fake-run-<key>.started` is written;
     - `reply`: the reply's text; `error`: an error streamed in its place, then exit 1;
@@ -114,7 +118,15 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
     with (state / "fake-runs.jsonl").open("a", encoding="utf-8") as runs:
         runs.write(json.dumps(call) + "\n")
     plan = DEFAULT_RUN | settings.get("runs", {}).get(key, {})
+    held = state / "fake-sessions.jsonl"
+    count = len(held.read_text(encoding="utf-8").splitlines()) if held.exists() else 0
     session = f"ses_{key}"
+    provider, _, model = flags["--model"].partition("#")[0].partition("/")
+    used = [step["tokens"] for step in plan["steps"]] + ([plan["subagent"]] if "subagent" in plan else [])
+    with held.open("a", encoding="utf-8") as sessions:
+        for number, tokens in enumerate(used, start=count):
+            row = {"id": f"ses_{number}", "model": {"providerID": provider, "id": model}, "tokens": tokens}
+            sessions.write(json.dumps({"directory": str(Path.cwd()), **row}) + "\n")
 
     def emit(kind: str, **fields: Any) -> None:
         print(json.dumps({"type": kind, "timestamp": 0, "sessionID": session, **fields}), flush=True)
@@ -131,6 +143,10 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
         )
     if "tool" in plan:
         emit("tool_use", part={"tool": "read", "state": {"status": "completed", "input": plan["tool"], "output": ""}})
+    for path, text in plan.get("files", {}).items():
+        Path(path).write_text(text, encoding="utf-8")
+    if "question" in plan:
+        emit("tool_use", part={"tool": "question", "state": {"status": "error", "error": plan["question"]}})
     for number, step in enumerate(plan["steps"]):
         emit("step_finish", part={"reason": "tool-calls", "cost": step["cost"], "tokens": step["tokens"]})
         if number == 0 and "sleep" in plan:
@@ -168,6 +184,8 @@ def _handler(config: dict[str, Any], password: str, state: Path) -> type:
             directory = self.headers.get("x-opencode-directory")
             if not directory:
                 return self._send(400, {"message": "no directory"})
+            if self.path.startswith("/api/session?"):
+                return self._send(200, {"data": _sessions(state, directory)})
             routes = {"/api/plugin": _plugins, "/api/agent": _agents, "/api/model": _models}
             if self.path not in routes:
                 return self._send(404, {})
@@ -215,6 +233,12 @@ def _plugins(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str,
     return served
 
 
+def _sessions(state: Path, directory: str) -> list[dict[str, Any]]:
+    held = state / "fake-sessions.jsonl"
+    rows = [json.loads(line) for line in held.read_text("utf-8").splitlines()] if held.exists() else []
+    return [row for row in rows if Path(row["directory"]) == Path(directory).resolve()]
+
+
 def _models(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, Any]]:
     """The base's default model and, unless `unlisted`, each the config pins an agent on."""
     pinned = [] if settings.get("unlisted") else [agent.get("model") for agent in config.get("agents", {}).values()]
@@ -232,8 +256,11 @@ def _agents(config: dict[str, Any], settings: dict[str, Any]) -> list[dict[str, 
         system = settings.get("system", SYSTEM.format(agent=agent))
         return {"id": agent, "model": served_model, "system": system, "steps": steps}
 
+    pin = config.get("agents", {}).get("build", {}).get("model")
+    build = role("build", pin, 0)["model"] if pin else None
     return [
-        {"id": "build", "model": None, "steps": None},  # 2.5.1 serves its own agents with no system key
+        {"id": "build", "model": build, "steps": None},  # 2.5.1 serves its own agents with no system key
+        *([role("conductor", "tier/frontier", 50)] if config.get("plugins") else []),
         role("reviewer", "tier/frontier", 50),
         role("critic", "tier/frontier", 50),
     ]

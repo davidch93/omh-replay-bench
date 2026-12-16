@@ -5,13 +5,15 @@
 # The arm's name. It goes into directory names, so it holds only letters, digits, '.', '_' and '-'. By convention an
 # arm on OpenCode alone is named none-<model>, such as none-example-model.
 name = "example-reviewer"
-# The role replayed: "reviewer" or "critic".
+# The role: "reviewer" or "critic", which `bench run` replays, or "quest", which does a task for `scripts/pilot.py`.
 role = "reviewer"
 # What the role is told about the change. The reviewer's shapes:
 #   "blind"           the ask, and the issues as they stood when the quest began;
 #   "commit-message"  a fix commit's message as the account of the change.
 # The critic's one shape:
 #   "critic-brief"    the first message OMH's Critic gets, as the [omh] commit's `bun run critic-brief` prints it.
+# A quest's one shape:
+#   "ask"             the task's ask, as the user would type it.
 brief = "blind"
 
 [host]
@@ -40,6 +42,15 @@ opencode = "2.5.1"
 
 # A critic's agent is [host.overlay.agents.critic], with the rules of omh's packages/core/src/readonly.ts and no
 # `system`: its brief holds its whole prompt, and the shape of the reply.
+#
+# A quest's agent is OMH's `conductor`, or OpenCode's own `build` with no [omh], so it defines none. Its [model] pin is
+# required, and its rules hold for every agent of the host:
+# [host.overlay]
+# permissions = [
+#   { action = "external_directory", resource = "*", effect = "deny" },
+#   { action = "webfetch", resource = "*", effect = "deny" },
+#   { action = "websearch", resource = "*", effect = "deny" },
+# ]
 
 # Optional: leave the whole [omh] table out, options too, to run OpenCode alone. The host then loads no plugin, and
 # every other fact here is checked as for any arm.

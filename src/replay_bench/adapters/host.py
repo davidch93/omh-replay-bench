@@ -40,6 +40,7 @@ from replay_bench.domain.model import (
     HostCredential,
     HostRecord,
     HostServer,
+    HostSession,
     JsonValue,
     OmhBundle,
     OmhCommit,
@@ -51,6 +52,7 @@ from replay_bench.domain.parse import (
     parse_host_record,
     parse_listed_models,
     parse_served,
+    parse_sessions,
 )
 
 RECORD_FILE = "host.json"
@@ -76,6 +78,8 @@ LOAD_TIMEOUT_S = 120.0
 and a provider may list its models only once it has asked another program for them."""
 STOP_GRACE_S = 10.0
 HTTP_TIMEOUT_S = 10.0
+SESSION_LIMIT = 200
+"""The sessions one answer may list, newest first: far more than one directory holds."""
 POLL_S = 0.1
 
 SERVE_ARGS = ("serve", "--hostname", "127.0.0.1", "--port", "0")
@@ -329,6 +333,22 @@ def secret(home: Home, held: HostCredential) -> str | None:
     if held.integration == rules.CLAUDE_AGENT:
         return home.token.read_text(encoding="utf-8").strip()
     return credential.key_of(home.store, held.id) or None
+
+
+def sessions(home: Home, record: HostRecord, directory: Path) -> tuple[HostSession, ...]:
+    """Every session opened in `directory` on the host's server: an agent's, and those of its subagents.
+
+    Raises:
+        HostError: the host is not up, did not answer, or answered in a shape this tool does not read.
+    """
+    if record.server is None:
+        raise HostError(f"host {home.name} is not up: no server to ask for its sessions")
+    password = home.password.read_text(encoding="utf-8").strip()
+    route = f"/api/session?{urllib.parse.urlencode({'directory': str(directory), 'limit': SESSION_LIMIT})}"
+    try:
+        return parse_sessions(_get(record.server.url, password, route, directory), home.record)
+    except FormatError as error:
+        raise HostError(f"host {home.name} answered in a shape this tool does not read: {error}") from error
 
 
 def interrupt(home: Home, record: HostRecord, session: str, directory: Path) -> bool:

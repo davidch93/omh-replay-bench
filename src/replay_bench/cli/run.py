@@ -142,6 +142,8 @@ def _prepare_run(loaded: config.Config, args: argparse.Namespace) -> _Prepared:
         raise Ended(Exit.REFUSED, f"{refusal}: set [roots] hosts elsewhere")
     try:
         arm = config.load_arm(args.arm)
+        if arm.role == "quest":
+            raise UsageError(f"{args.arm}: a quest does a task, and this replays reviews: run scripts/pilot.py")
         arm_sha256 = hashlib.sha256(args.arm.read_bytes()).hexdigest()
         name = args.host or arm.name
         home = host_home(loaded, name)

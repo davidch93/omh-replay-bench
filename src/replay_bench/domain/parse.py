@@ -65,6 +65,7 @@ from replay_bench.domain.model import (
     HostCredential,
     HostRecord,
     HostServer,
+    HostSession,
     Issue,
     Item,
     ItemCommit,
@@ -234,7 +235,8 @@ def parse_verdict(value: object, path: PurePath) -> Verdict:
 
 def parse_arm(value: object, path: PurePath) -> Arm:
     """An arm, from its decoded TOML. An arm with no `[omh]` runs OpenCode alone. A brief shape that is not its role's
-    is refused, and so is a critic with anything but an omh commit: its host loads no plugin. A `bundle` path is kept
+    is refused, and so is a critic with anything but an omh commit, whose host loads no plugin, and a quest with no
+    model pin. A `bundle` path is kept
     as written: `config.load_arm` resolves it. Raises `FormatError`."""
     doc = _Object.of(value, path, "")
     doc.only("name", "role", "brief", "host", "omh", "model", "limits")
@@ -252,6 +254,8 @@ def parse_arm(value: object, path: PurePath) -> Arm:
         raise doc.error("brief", f"{brief!r} is not the {role}'s: it is given {', '.join(ROLE_SHAPES[role])}")
     if role == "critic" and (omh is None or omh.data.keys() != {"commit"}):
         raise doc.error("omh", "a critic's holds one key, commit: that commit prints its briefs, and no host loads it")
+    if role == "quest" and model is None:
+        raise doc.error("model", "a quest's is required: two arms compare only on one model")
     return Arm(
         name=doc.matching("name", NAME, NAME_SHAPE),
         role=role,
@@ -574,29 +578,15 @@ def parse_listed_models(value: object, where: PurePath) -> tuple[str, ...]:
 
 def parse_event(value: object, where: PurePath) -> Event:
     """One decoded line of `opencode run --format json`. A projection, as the host's own reads are: a `step_finish`'s
-    cost and tokens, a `text`'s text, a `tool_use`'s input, where it reads, output and error, an `error`'s message, and
-    of any other type only the type. A cost or count the host leaves out or writes as null reads as 0. Raises
-    `FormatError`."""
+    cost and tokens, a `text`'s text, a `tool_use`'s name, input, where it reads, output and error, an `error`'s
+    message, and of any other type only the type. Raises `FormatError`."""
     doc = _Object.of(value, where, "")
     kind = doc.string("type", nonempty=True)
     session = None if doc.data.get("sessionID") is None else doc.string("sessionID")
     part = doc.opt_table("part") if doc.data.get("part") is not None else None
     match kind:
         case "step_finish" if part is not None:
-            tokens = part.opt_table("tokens") if part.data.get("tokens") is not None else None
-            cache = tokens.opt_table("cache") if tokens is not None and tokens.data.get("cache") is not None else None
-            return Event(
-                type=kind,
-                session=session,
-                step=Usage(
-                    booked_usd=part.number_or_zero("cost"),
-                    input=tokens.count_or_zero("input") if tokens else 0,
-                    output=tokens.count_or_zero("output") if tokens else 0,
-                    reasoning=tokens.count_or_zero("reasoning") if tokens else 0,
-                    cache_read=cache.count_or_zero("read") if cache else 0,
-                    cache_write=cache.count_or_zero("write") if cache else 0,
-                ),
-            )
+            return Event(type=kind, session=session, step=_usage(part))
         case "text" if part is not None:
             return Event(type=kind, session=session, text=_text(part.data.get("text")))
         case "tool_use" if part is not None and isinstance(state := part.data.get("state"), dict):
@@ -604,6 +594,7 @@ def parse_event(value: object, where: PurePath) -> Event:
             named = sent if isinstance(sent, dict) else {}
             places = [place for key in TOOL_PLACES if isinstance(place := named.get(key), str)]
             call = ToolCall(
+                name=part.opt_string("tool") or "",
                 input=json.dumps(sent, ensure_ascii=False),
                 reads="\n".join(places),
                 output=f"{_text(state.get('output'))}\n{_text(state.get('error'))}",
@@ -615,6 +606,32 @@ def parse_event(value: object, where: PurePath) -> Event:
             return Event(type=kind, session=session, error=_text(message) or _text(error) or "an error with no message")
         case _:
             return Event(type=kind, session=session)
+
+
+def parse_sessions(value: object, where: PurePath) -> tuple[HostSession, ...]:
+    """The sessions a host holds, from the body of its `GET /api/session`. Raises `FormatError`."""
+    return _Object.of(value, where, "sessions").objects("data", _host_session)
+
+
+def _host_session(obj: _Object) -> HostSession:
+    model = obj.opt_table("model") if obj.data.get("model") is not None else None
+    return HostSession(
+        id=obj.string("id", nonempty=True), model=None if model is None else _served_model(model), usage=_usage(obj)
+    )
+
+
+def _usage(obj: _Object) -> Usage:
+    """The `cost` and `tokens` of a step or a session. One the host leaves out or writes as null reads as 0."""
+    tokens = obj.opt_table("tokens") if obj.data.get("tokens") is not None else None
+    cache = tokens.opt_table("cache") if tokens is not None and tokens.data.get("cache") is not None else None
+    return Usage(
+        booked_usd=obj.number_or_zero("cost"),
+        input=tokens.count_or_zero("input") if tokens else 0,
+        output=tokens.count_or_zero("output") if tokens else 0,
+        reasoning=tokens.count_or_zero("reasoning") if tokens else 0,
+        cache_read=cache.count_or_zero("read") if cache else 0,
+        cache_write=cache.count_or_zero("write") if cache else 0,
+    )
 
 
 def _text(value: object) -> str:

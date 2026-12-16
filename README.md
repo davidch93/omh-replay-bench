@@ -2,8 +2,10 @@
 
 Replays OMH's judging roles on frozen inputs and scores what they find against the maintainer's own later fixes. It
 replays a plain `reviewer` and OMH's `critic`, on arms that each pin a commit of OMH v0 or run OpenCode alone, and
-every step is one command: host up, run, match, score, compare, host down. The engine as it last ran against OMH 4.13,
-with its oracle and its kit imports, is tagged `v4-replay`.
+every step is one command: host up, run, match, score, compare, host down. A script beside it,
+[`scripts/pilot.py`](scripts/pilot.py), has OMH v0 and OpenCode alone do whole tasks (see
+[Running the pilot](#running-the-pilot)). The engine as it last ran against OMH 4.13, with its oracle and its kit
+imports, is tagged `v4-replay`.
 
 The method:
 
@@ -57,6 +59,8 @@ OMH:
   `none-<model>`, such as `none-example-model`; the name is a convention, never enforced.
 - **A critic's commit.** A `critic` arm names an omh commit, which its host stages but doesn't load: the commit's
   `bun run critic-brief` prints each brief, and nothing else of OMH runs.
+- **A quest's agent.** A `quest` arm does a task instead of reviewing one, with the agent a user talks to: OMH's
+  `conductor`, or OpenCode's own `build` where the arm has no `[omh]`. Only `scripts/pilot.py` runs one.
 - **A bundle.** `bundle = "<path>"`, a built OMH bundle, kept for omh#32's artifact.
 
 An arm runs on a scratch OpenCode host of its own, under the hosts root (by default
@@ -243,6 +247,41 @@ uv run bench run <data>/arms/v0.toml gpt-2                             # the res
   named there too.
 - **Repeats** are runs: three attempts of an arm are `bench run <arm> gpt-2-1`, `gpt-2-2` and `gpt-2-3`, and
   `bench compare` pools them as one side, `gpt-2-1,gpt-2-2,gpt-2-3`.
+
+## Running the pilot
+
+The pilot compares OMH v0 with OpenCode alone on the [`tutorials` corpus](#the-tutorials-corpus). It is one script,
+and its arms are `quest` arms that differ in `[omh]` alone, each up on the host of its name:
+
+```sh
+uv run bench host up <data>/arms/none.toml
+uv run bench host up <data>/arms/v0.toml
+uv run python scripts/pilot.py none-1 v0-1     # every task in run none-1, then in v0-1, one quest at a time
+```
+
+It needs Docker, since both the agent and the judge run a repo's `./check`: put `docker` in the config's
+`[host] tools`, and, where its socket isn't the default one, `DOCKER_HOST` in `[host.env]`. Both arms deny
+`external_directory`, `webfetch` and `websearch` in `[host.overlay]`, and `timeout_s` leaves room for four checks, the
+most OMH runs in one quest.
+
+- **A quest** is the item's ask, given to the arm's agent in a fresh clone at the item's base. The clone has no remote,
+  and no push from it can reach any address.
+- **The judge** is the repo's `./check`, then the item's `accept.sh`, on the files the quest left: untracked ones count
+  and ignored ones don't. An agent that edits `./check` is judged by the base's own, and its line says
+  `check_changed`.
+- **A line** in `<data>/pilot/results.jsonl` ends each quest: its seconds, tokens, USD at list price (subagents
+  included), tool calls, how it ended, and both exit codes. `<run>/<item>/` beside it keeps the events, the diff, both
+  logs and, for OMH, its `.git/omh/`.
+- **A question** has nobody to answer it. One of OMH's ends the quest, as `asked`. One of the agent's own is cancelled
+  and the quest goes on, so it ends as `done`. Either way `asked` says who asked, and the tree is judged as any other.
+- **A failure of the host's**, such as a usage limit, says nothing of the arm: the quest gets no line, and the pilot
+  stops. Start it again to go on: it does only what has no line. To do a quest over, delete its line; the evidence it
+  had is set aside, never overwritten.
+- **Before an item's first quest**, the script tries its base: `./check` must run there, and `accept.sh` must fail.
+- **The budget** of the arm stops a run before its next quest, once its lines reach it.
+
+It ends with #5's table, in Markdown: a row per arm, then a row per item with the second arm's ratio to the first. With
+`--items` and `--out` it runs on other tasks and writes elsewhere, such as for a dry run.
 
 ## Runs, rounds and scores
 

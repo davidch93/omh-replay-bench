@@ -44,13 +44,15 @@ def test_a_stream_tallies_its_steps_reply_errors_and_each_leak_once_whatever_its
         Event(
             type="tool_use",
             session="ses_1",
-            tool=ToolCall(input='{"filePath": "/data/x/corpora"}', reads="/data/x/corpora", output=""),
+            tool=ToolCall(name="read", input='{"filePath": "/data/x/corpora"}', reads="/data/x/corpora", output=""),
         ),
         Event(type="step_finish", session="ses_1", step=Usage(booked_usd=0.5, input=10, output=2)),
         Event(
             type="tool_use",
             session="ses_1",
-            tool=ToolCall(input='{"command": "cat /SRV/FIELD/y"}', reads="cat /SRV/FIELD/y", output="/data/x/corpora"),
+            tool=ToolCall(
+                name="read", input='{"command": "cat /SRV/FIELD/y"}', reads="cat /SRV/FIELD/y", output="/data/x/corpora"
+            ),
         ),
         Event(type="text", session="ses_1", text="first"),
         Event(type="step_finish", session="ses_1", step=Usage(booked_usd=0.25, input=5, reasoning=1)),

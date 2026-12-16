@@ -544,11 +544,14 @@ def test_a_step_reads_its_cost_and_tokens_and_reads_what_the_host_left_out_as_ze
             model.Event(type="error", session=None, error="ECONNREFUSED"),
         ),
         (
-            {"type": "tool_use", "part": {"state": {"input": {"filePath": "/a"}, "output": "x", "error": "denied"}}},
+            {
+                "type": "tool_use",
+                "part": {"tool": "read", "state": {"input": {"filePath": "/a"}, "output": "x", "error": "denied"}},
+            },
             model.Event(
                 type="tool_use",
                 session=None,
-                tool=model.ToolCall(input='{"filePath": "/a"}', reads="/a", output="x\ndenied"),
+                tool=model.ToolCall(name="read", input='{"filePath": "/a"}', reads="/a", output="x\ndenied"),
             ),
         ),
         ({"type": "step_start", "part": {}}, model.Event(type="step_start", session=None)),

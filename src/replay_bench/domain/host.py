@@ -10,7 +10,6 @@ from pathlib import PurePath
 
 from replay_bench.domain.checks import Problem
 from replay_bench.domain.model import (
-    ROLE_AGENTS,
     Arm,
     HostBundle,
     HostRecord,
@@ -49,7 +48,11 @@ OMH_PLUGIN = PurePath("packages", "opencode2")
 
 
 def agent_of(arm: Arm) -> str:
-    return ROLE_AGENTS[arm.role]
+    """The host agent the arm's role runs as: the one a model pin applies to, and the one `bench host check` reads. A
+    quest goes to the agent a user talks to: OMH's Conductor, or OpenCode's own `build` where the arm has no OMH."""
+    if arm.role == "quest":
+        return "build" if arm.omh is None else "conductor"
+    return arm.role
 
 
 def credential_integration(arm: Arm, default: str | None) -> str | None:
