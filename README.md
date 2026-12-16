@@ -265,7 +265,11 @@ It needs Docker, since both the agent and the judge run a repo's `./check`: put 
 most OMH runs in one quest.
 
 - **A quest** is the item's ask, given to the arm's agent in a fresh clone at the item's base. The clone has no remote,
-  and no push from it can reach any address.
+  and no push from it can reach any address. What the host's last quest left, its clone, the judged tree and any
+  container on them, is gone by then.
+- **A container the agent leaves running**, such as a server it tried its work on, would be there for the next quest. So
+  the pilot writes the line, names the container and stops: remove it, and start again. One you start yourself during a
+  quest reads the same.
 - **The judge** is the repo's `./check`, then the item's `accept.sh`, on the files the quest left: untracked ones count
   and ignored ones don't. An agent that edits `./check` is judged by the base's own, and its line says
   `check_changed`.

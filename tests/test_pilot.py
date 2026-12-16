@@ -20,9 +20,13 @@ from support import PIN, PLANTED_KEY, Machine, bench, fakes, git
 IMAGE = "example@sha256:" + "0" * 64
 HOST_QUESTION = f"{pilot.HOST_CANCELLED} this run cannot answer: The check still fails"
 DOCKER = """#!/bin/sh
-# `docker version`, or `docker run --rm -v <tree>:/work -w /work -v <item>:/accept:ro …`, with no container
-[ "$1" = version ] && exit 0
-cd "${4%:/work}" && exec sh "${8%:/accept:ro}/accept.sh"
+# `docker run --rm -v <tree>:/work -w /work -v <item>:/accept:ro …`, with no container. The running ones, which
+# `docker ps` lists and `docker rm -f <id>` stops, are the lines of `docker.ps` beside it.
+case $1 in
+  run) cd "${4%:/work}" && exec sh "${8%:/accept:ro}/accept.sh" ;;
+  ps) if [ -f "$0.ps" ]; then cat "$0.ps"; fi ;;
+  rm) sed -i.old "/^$3 /d" "$0.ps" ;;
+esac
 """
 
 
@@ -85,10 +89,12 @@ def out(machine: Machine) -> Path:
 
 
 def calls(machine: Machine, host: str) -> list[dict[str, Any]]:
-    """Each `opencode run` the host was asked for, with its flags by name and its brief under `brief`."""
+    """Each `opencode run` the host was asked for: its flags by name, its brief under `brief`, and under `beside` what
+    the directory above its own held."""
     path = machine.home(host) / "state" / "fake-runs.jsonl"
     found = [json.loads(line) for line in path.read_text("utf-8").splitlines()] if path.exists() else []
-    return [dict(zip(c["argv"][0:10:2], c["argv"][1:10:2], strict=True)) | {"brief": c["argv"][-1]} for c in found]
+    flags = [dict(zip(call["argv"][0:10:2], call["argv"][1:10:2], strict=True)) for call in found]
+    return [own | {"brief": c["argv"][-1], "beside": c["beside"]} for own, c in zip(flags, found, strict=True)]
 
 
 HELLO: dict[str, Any] = {"files": {"greeting.txt": "hello\n"}}
@@ -139,6 +145,41 @@ def test_each_quest_starts_from_the_base_and_counts_its_own_tokens_alone(up: Mac
 
     assert [(line.check, line.accept, line.input) for line in lines(up)] == [(0, 0, 1000), (1, 2, 1000)]
     assert "left.txt" not in (out(up) / "none-2" / "greet" / "final.diff").read_text(encoding="utf-8")
+
+
+def test_a_quest_finds_no_other_quests_work_and_nothing_of_the_judges(up: Machine) -> None:
+    add_item(up, "part")
+    up.fake(runs={"greet": {"files": {"../left.txt": "a file beside the clone\n"}}})
+
+    run(up, "none-1", "none-2")
+
+    assert [call["beside"] for call in calls(up, "none")] == [["greet"], ["part"], ["greet"], ["part"]]
+
+
+def test_a_container_left_on_the_clone_is_stopped_before_its_tree_is_judged(up: Machine) -> None:
+    running = up.home("none") / "bin" / "docker.ps"
+    left = {str(running): f"c1 busy {up.home('none')}/work/pilot/part\n"}
+    up.fake(runs={"greet": HELLO, "part": {"files": {"greeting.txt": "hello\n"} | left}})
+    add_item(up, "part", accept=f"grep -q hello greeting.txt && ! test -s '{running}'")
+
+    assert run(up, "none-1") == cli.Exit.OK
+
+    assert [(line.item, line.accept) for line in lines(up)] == [("greet", 0), ("part", 0)]
+
+
+def test_a_quest_that_leaves_a_server_running_keeps_its_line_and_stops_the_pilot(
+    up: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    running = up.home("none") / "bin" / "docker.ps"
+    running.write_text("c1 mine \n", encoding="utf-8")
+    up.fake(runs={"greet": {"files": {"greeting.txt": "hello\n", str(running): "c1 mine \nc2 trino \n"}}})
+    add_item(up, "part")
+
+    assert run(up, "none-1") == cli.Exit.FOUND
+
+    assert [(line.item, line.accept) for line in lines(up)] == [("greet", 0)]
+    assert "none-1: greet left trino running" in caplog.text
+    assert running.read_text(encoding="utf-8") == "c1 mine \nc2 trino \n"
 
 
 def test_a_question_of_omhs_ends_the_quest_as_asked_and_its_tree_is_judged(ready: Machine) -> None:
@@ -197,7 +238,7 @@ def test_a_subagents_tokens_count(up: Machine) -> None:
 
 def test_a_clone_can_push_nowhere(up: Machine) -> None:
     run(up, "none-1")
-    work, repo = up.home("none") / "work" / "greet", up.root / "greet-repo"
+    work, repo = up.home("none") / "work" / "pilot" / "greet", up.root / "greet-repo"
 
     for address in ([], [str(repo), "HEAD:x"], [f"file://{repo}", "HEAD:x"], ["git@github.com:a/b.git", "HEAD:x"]):
         push = subprocess.run(["git", "-C", str(work), "push", *address], capture_output=True, text=True, check=False)
