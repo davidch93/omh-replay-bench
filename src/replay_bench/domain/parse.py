@@ -266,8 +266,6 @@ def parse_set_info(value: object, path: PurePath) -> SetInfo:
     doc.only("description", "provenance", "policy")
     provenance = doc.table("provenance")
     provenance.only("kind", "source", "imported", "source_hash")
-    policy = doc.table("policy")
-    policy.only("fixer_sources")
     return SetInfo(
         description=doc.string("description"),
         provenance=Provenance(
@@ -276,7 +274,16 @@ def parse_set_info(value: object, path: PurePath) -> SetInfo:
             imported=provenance.local_date("imported"),
             source_hash=provenance.matching("source_hash", SHA256, "a sha256 in lowercase hex"),
         ),
-        policy=Policy(fixer_sources=policy.choices("fixer_sources", COMMIT_SOURCES)),
+        policy=_policy(doc),
+    )
+
+
+def _policy(doc: _Object) -> Policy:
+    policy = doc.table("policy")
+    policy.only("fixer_sources", "detectable_from")
+    return Policy(
+        fixer_sources=policy.choices("fixer_sources", COMMIT_SOURCES),
+        detectable_from=policy.choices("detectable_from", DETECTABLE_FROM),
     )
 
 

@@ -183,6 +183,8 @@ class Policy:
 
     fixer_sources: tuple[CommitSource, ...]
     """A defect counts only when a commit from one of these sources fixed it."""
+    detectable_from: tuple[DetectableFrom, ...]
+    """A defect counts only when one of these is the least a reviewer must see to find it."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

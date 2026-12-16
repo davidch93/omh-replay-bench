@@ -35,7 +35,7 @@ from replay_bench.domain.parse import SCHEMA_VERSION
 from replay_bench.domain.policy import Bucket
 from replay_bench.domain.scoring import Comparison, Cost, Paired, Recall, Score, Tally
 
-APART: tuple[Bucket, ...] = ("pre-existing", "excluded-fixer", "called-off")
+APART: tuple[Bucket, ...] = ("pre-existing", "excluded-fixer", "out-of-view", "called-off")
 """The buckets no score counts, each reported apart."""
 
 type Json = dict[str, object]

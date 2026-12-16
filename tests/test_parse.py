@@ -354,6 +354,7 @@ source_hash = "{hash}"
 
 [policy]
 fixer_sources = ["maintainer"]
+detectable_from = ["diff"]
 """.replace("{hash}", "ab" * 32)
 
 
@@ -363,7 +364,7 @@ def test_a_sets_file_parses() -> None:
         provenance=model.Provenance(
             kind="test", source="/srv/sources/first", imported=date(2026, 11, 29), source_hash="ab" * 32
         ),
-        policy=model.Policy(fixer_sources=("maintainer",)),
+        policy=model.Policy(fixer_sources=("maintainer",), detectable_from=("diff",)),
     )
 
 
@@ -371,6 +372,8 @@ SET_INFO_FAULTS = {
     "no-fixer": (('["maintainer"]', "[]"), "policy.fixer_sources: must name at least one of maintainer, omh-qa"),
     "fixer-twice": (('["maintainer"]', '["maintainer", "maintainer"]'), "policy.fixer_sources[1]: 'maintainer' is"),
     "fixer-unknown": (('["maintainer"]', '["qa"]'), "policy.fixer_sources[0]: 'qa' is not one of maintainer, omh-qa"),
+    "view-missing": (('detectable_from = ["diff"]\n', ""), "policy.detectable_from: is required"),
+    "view-unknown": (('["diff"]', '["pr"]'), "policy.detectable_from[0]: 'pr' is not one of diff, tree, ask"),
     "date-time": (
         ("2026-11-29", "2026-11-29T10:00:00Z"),
         "provenance.imported: must be a date such as 2026-11-29, not",

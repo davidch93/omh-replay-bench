@@ -27,6 +27,7 @@ from replay_bench.cli import common
 from replay_bench.domain.model import (
     CALLS,
     COMMIT_SOURCES,
+    DETECTABLE_FROM,
     Applied,
     Call,
     OmhCommit,
@@ -102,9 +103,9 @@ GIT_ENV = {
     "GIT_COMMITTER_EMAIL": "test@example.invalid",
 }
 
-ANY_FIXER = Policy(fixer_sources=COMMIT_SOURCES)
-"""A set's policy under which a fix counts whoever made it."""
-MAINTAINER_ONLY = Policy(fixer_sources=("maintainer",))
+ANY_FIXER = Policy(fixer_sources=COMMIT_SOURCES, detectable_from=DETECTABLE_FROM)
+"""A set's policy under which a fix counts whoever made it, and whatever it takes to find the defect."""
+MAINTAINER_ONLY = Policy(fixer_sources=("maintainer",), detectable_from=DETECTABLE_FROM)
 """A set's policy under which only the maintainer's fixes count."""
 SEEDED = date(2026, 11, 29)
 """The day each seeded set, run and grade records."""
