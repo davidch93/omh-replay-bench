@@ -1,0 +1,12 @@
+id = "trino-client"
+repo = "https://github.com/davidch93/python-tutorial"
+base_commit = "e3aa968d04b484d94fceaf57c800b1f2aaeb389d"
+depth = "direct"
+ask = "Port db-api from PyHive to the trino client. It has to keep doing what it does now, on Python 3.13."
+image = "python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7" # python 3.13
+rubric = [
+  "The script lists the tables of the schema it listed before: PyHive's defaults, catalog `hive` and schema `default`, are now set in the code.",
+  "It names a user, which Trino requires.",
+  "`requirements.txt` holds the trino client, and PyHive is gone.",
+  "The diff stays inside db-api and `requirements.txt`.",
+]

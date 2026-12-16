@@ -160,6 +160,37 @@ after that review fixed. To add one, copy an item's directory and hold it to the
   that states the behaviour is no reason: a review may doubt the test too. Only a lenient score counts it, unless you
   settle it in the set's `calls.toml`.
 
+### The `tutorials` corpus
+
+[`corpus/tutorials/`](corpus/tutorials) holds the tasks that compare OMH v0 with OpenCode alone (#3). Each is an
+upgrade or a port that one of the maintainer's public `*-tutorial` repos needs anyway. The first four are the pilot's,
+chosen to differ in what can go wrong:
+
+| Item | Depth | What its build doesn't show |
+| --- | --- | --- |
+| `beam-build` | standard | The obvious fix is one line and turns the build green, but Beam 2.13 doesn't run on Java 21, and a current one needs libraries that 2.13 brought along. |
+| `trino-client` | direct | Nothing is built. PyHive filled in a catalog, a schema and a user, and the trino client doesn't. |
+| `kafka-clients-3` | standard | The deprecated `poll(long)` still compiles on 3.x. |
+| `google-auth` | standard | Nothing is built. A port that doesn't refresh the stored token asks the user to sign in again every time. |
+
+- **An item** is a folder: `item.toml` has the repo, the base commit, the ask as the maintainer would type it, the
+  depth, the image it is judged in, and a rubric of what done means.
+- **Its base** is a public commit whose parent is the repo as it was. It adds `./check`, which builds and tests in a
+  container, and an `AGENTS.md` that names it, so both arms start from the same instructions. `./check` may be red there.
+- **Depth** is how much has to be settled before the first edit. *direct*: nothing, as the ask names one change in one
+  place. *standard*: a look around, as the change spans files or modules and has a consequence the ask doesn't name.
+  *deep*: a design, as there are several ways to do it and the choice is hard to undo.
+- **`accept.sh`** is the hidden acceptance check, with the files it needs beside it. It runs on the final tree in the
+  item's image, and it fails at the base. It may check what the ask says or plainly implies: the versions reached, the
+  APIs gone, and that the code still does what it did. It may not check how that was done, and neither may it ask for
+  tests, docs or a style. What only a reader can tell goes in the rubric.
+
+Neither `accept.sh` nor the rubric reaches the agent. To try an `accept.sh` on a tree by hand, from inside the tree:
+
+```sh
+docker run --rm -v "$PWD":/work -w /work -v tutorial-cache:/cache -v <its folder>:/accept:ro <its image> sh /accept/accept.sh
+```
+
 ## Running an arm
 
 `bench run` runs an arm's role on each item of the sets it names, on the arm's host, and keeps each item's brief, events
