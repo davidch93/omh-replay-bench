@@ -7,7 +7,8 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 unset MAVEN_OPTS JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS
 mvn -B -ntp -q -Dmaven.repo.local=/cache/m2 -DskipTests clean compile \
-  org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath -Dmdep.outputFile=target/classpath \
+  org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
+  -Dmdep.includeScope=runtime -Dmdep.outputFile=target/classpath \
   || fail "the build is red"
 
 for class in kafka-simple-producer-consumer/KafkaProducerExample kafka-simple-producer-consumer/KafkaConsumerExample \
