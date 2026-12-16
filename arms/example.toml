@@ -21,14 +21,19 @@ opencode = "2.5.1"
 # [host.overlay]
 # share = "disabled"
 # Neither OpenCode nor OMH v0 serves an agent named for the role, so an arm defines it here. `system` is its prompt,
-# which must ask for the reply the role parses. OpenCode drops a key it does not know, `prompt` included, so read what
-# `bench host check` says the agent is served with.
+# which must ask for the reply the role parses. The brief gives the change as a `git diff` and a `git log` to run, so
+# the rules allow both; the last rule that matches wins, and the last two keep either from writing a file. OpenCode
+# drops a key it does not know, `prompt` included, so read what `bench host check` says the agent is served with.
 # [host.overlay.agents.reviewer]
 # mode = "primary"
 # system = "Review the change. End with a fenced JSON list of {path, line, severity, message}."
 # permissions = [
 #   { action = "*", resource = "*", effect = "deny" },
 #   { action = "read", resource = "*", effect = "allow" },
+#   { action = "shell", resource = "git diff *", effect = "allow" },
+#   { action = "shell", resource = "git log *", effect = "allow" },
+#   { action = "shell", resource = "*>*", effect = "deny" },
+#   { action = "shell", resource = "*--output*", effect = "deny" },
 # ]
 
 # Optional: leave the whole [omh] table out, options too, to run OpenCode alone. The host then loads no plugin, and
