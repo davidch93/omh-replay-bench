@@ -455,6 +455,23 @@ def test_an_arm_on_no_omh_loads_no_plugin_and_its_check_passes(
     assert "host none-model-large: plugin-loaded: serves local /elsewhere/stray: the arm runs OpenCode alone" in out
 
 
+def test_a_critics_host_stages_its_omh_commit_and_loads_no_plugin(
+    hosts: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hosts.on_critic()
+    first, second = hosts.omh.commits
+    assert bench("host", "up", hosts.arm) == cli.Exit.OK
+
+    written = json.loads((hosts.home() / "config" / "opencode" / "opencode.jsonc").read_text(encoding="utf-8"))
+    assert ("plugins" in written, list(written["agents"])) == (False, ["critic"])
+    assert (hosts.hosts / ".omh" / first).is_dir()
+    assert bench("host", "check", "example") == cli.Exit.OK
+
+    hosts.arm.write_text(hosts.arm.read_text(encoding="utf-8").replace(first, second), encoding="utf-8")
+    assert bench("host", "check", "example") == cli.Exit.FOUND
+    assert f"host example: omh-differs: staged commit {first[:12]}, arm commit {second[:12]}" in capsys.readouterr().out
+
+
 def test_up_loads_the_tree_another_host_placed_while_it_staged_the_same_commit(hosts: Machine) -> None:
     trees = hosts.hosts / ".omh"
     write_json(hosts.bun / "fake-bun.json", {"raced": str(trees / hosts.omh.commits[0])})

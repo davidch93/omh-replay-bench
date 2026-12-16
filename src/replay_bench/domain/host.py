@@ -60,8 +60,10 @@ def credential_integration(arm: Arm, default: str | None) -> str | None:
 
 def plugin_dir(arm: Arm, *, trees: PurePath, bundle: PurePath) -> PurePath | None:
     """Where a host loads `arm`'s OMH from: the plugin package of the commit's tree among the staged `trees`, one
-    directory per commit, or the host's own copy of the bundle at `bundle`; None for OpenCode alone. Every host on a
-    commit loads the same path, so it builds the same config."""
+    directory per commit, or the host's own copy of the bundle at `bundle`; None for OpenCode alone, and for a critic,
+    whose commit only prints its briefs. Every host on a commit loads the same path, so it builds the same config."""
+    if arm.role == "critic":
+        return None
     match arm.omh:
         case OmhCommit(commit=commit):
             return trees / commit / OMH_PLUGIN
@@ -204,11 +206,14 @@ def _omh_problems(
     arm: Arm, record: HostRecord, served: Served, where: str, *, plugin: PurePath | None, bundle_now: str | None
 ) -> list[Problem]:
     loaded = [each for each in served.plugins if each.source != "builtin"]
-    if arm.omh is None:
-        if not loaded:
-            return []
-        named = ", ".join(map(_named, loaded))
-        return [Problem(rule="plugin-loaded", where=where, detail=f"serves {named}: the arm runs OpenCode alone")]
+    if plugin is None:
+        if loaded:
+            named = ", ".join(map(_named, loaded))
+            return [Problem(rule="plugin-loaded", where=where, detail=f"serves {named}: the arm runs OpenCode alone")]
+        if record.omh != arm.omh:
+            detail = f"staged {omh_shown(record.omh)}, arm {omh_shown(arm.omh)}"
+            return [Problem(rule="omh-differs", where=where, detail=detail)]
+        return []
     if len(loaded) != 1:
         named = ", ".join(map(_named, loaded)) or "none"
         return [Problem(rule="omh-missing", where=where, detail=f"serves one plugin beside its built-ins, not {named}")]

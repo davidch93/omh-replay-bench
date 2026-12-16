@@ -5,6 +5,7 @@ import hashlib
 import logging
 import shlex
 import sys
+import tempfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from datetime import date
 from pathlib import Path
 
 from replay_bench import config, runner
-from replay_bench.adapters import credential, ghstandin, git, host, proc, store
+from replay_bench.adapters import checkout, credential, criticbrief, ghstandin, git, host, proc, store
 from replay_bench.cli.common import (
     Commands,
     Ended,
@@ -39,12 +40,13 @@ from replay_bench.domain.model import (
     SCORED_OUTCOMES,
     Arm,
     BriefShape,
+    CriticBrief,
     Findings,
     HostRecord,
     Item,
     JsonValue,
+    OmhCommit,
     Price,
-    Role,
     RunFacts,
     RunManifest,
     RunSet,
@@ -52,12 +54,9 @@ from replay_bench.domain.model import (
     ServedAgent,
 )
 from replay_bench.domain.parse import FormatError
-from replay_bench.roles import RoleModule, reviewer
+from replay_bench.roles import RoleModule, asked, critic, reviewer
 
 log = logging.getLogger(__name__)
-
-ROLE_MODULES: Mapping[Role, RoleModule] = {"reviewer": reviewer}
-"""The module that briefs each role and reads its replies."""
 
 
 def add(commands: Commands) -> None:
@@ -175,7 +174,7 @@ def _prepare_run(loaded: config.Config, args: argparse.Namespace) -> _Prepared:
     )
     refused = fieldpaths.needles(loaded.field_roots, root, config.CORPORA)
     briefs = _Briefs(
-        role=ROLE_MODULES[arm.role],
+        role=_role(loaded, arm, home, selection),
         shape=arm.brief,
         roots=loaded.field_roots,
         temp_dirs=loaded.temp_dirs,
@@ -215,6 +214,29 @@ def _prepare_run(loaded: config.Config, args: argparse.Namespace) -> _Prepared:
     keys = tuple(entry.key for reading in selection.readings for entry in reading.entries)
     again = shlex.join(["bench", "run", str(args.arm), args.run_id, *(["--host", args.host] if args.host else [])])
     return _Prepared(plan=plan, manifest=manifest, keys=keys, kept=kept, earlier=earlier, again=again)
+
+
+def _role(loaded: config.Config, arm: Arm, home: host.Home, selection: store.Selection) -> RoleModule:
+    """The arm's role, as the run briefs its items and reads their replies.
+
+    Raises:
+        Ended: an item's critic brief cannot be printed (exit 1).
+    """
+    if arm.role != "critic" or not isinstance(arm.omh, OmhCommit):
+        return reviewer
+    omh = loaded.hosts_root / host.OMH_CACHE / arm.omh.commit
+    printed: dict[str, CriticBrief] = {}
+    with tempfile.TemporaryDirectory(prefix=".critic-brief-", dir=home.path / "work") as made:
+        scratch = Path(made)
+        for reading in selection.readings:
+            for entry in reading.entries:
+                item, tree = entry.item, scratch / "checkout"
+                try:
+                    checkout.make(store.repo_path(reading.path, item), item, tree, sync_env=None)
+                    printed[entry.key] = criticbrief.printed(omh, tree, item.fetch_base, asked(item), scratch=scratch)
+                except (checkout.CheckoutError, criticbrief.CriticBriefError, proc.ProcError) as error:
+                    raise Ended(Exit.FOUND, f"{entry.key}: its critic brief cannot be printed: {error}") from error
+    return critic.Critic(printed)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -54,6 +54,14 @@ def up_on_claude(machine: Machine, kit: Kit) -> Iterator[Machine]:
         yield machine
 
 
+@pytest.fixture
+def up_on_critic(machine: Machine, kit: Kit) -> Iterator[Machine]:
+    """`up`, with the machine's arm a critic's."""
+    machine.on_critic()
+    with host_up(machine, kit):
+        yield machine
+
+
 @contextmanager
 def host_up(machine: Machine, kit: Kit) -> Generator[None]:
     for key in KEYS:
@@ -359,6 +367,48 @@ def test_resuming_on_another_host_that_serves_the_same_keeps_the_items_briefed_o
     assert bench("run", other, "r1") == cli.Exit.OK
     assert ran(up) == ["widgets-1", "widgets-2"]
     assert ran(up, "other") == ["widgets-1"]
+
+
+def test_a_critic_is_sent_what_its_omh_commit_prints_and_its_defects_are_the_findings(
+    up_on_critic: Machine, kit: Kit
+) -> None:
+    defect = {"path": "a.txt", "line": 1, "severity": "blocking", "why": "It drops the last line."}
+    plant(up_on_critic, widgets_1={"reply": f"```json\n{json.dumps({'defects': [defect]})}\n```"})
+
+    assert run(up_on_critic) == cli.Exit.OK
+
+    argv = calls(up_on_critic)[0]["argv"]
+    assert argv[argv.index("--agent") + 1] == "critic"
+    assert argv[-1].startswith(f"Review {kit.repo.base}, now 'head\\n', asked: ")
+    assert findings(up_on_critic, "widgets-1")["findings"] == [
+        {"id": "F1", "statement": "It drops the last line.", "where": ["a.txt:1"], "severity": "high"}
+    ]
+    printing = [call for call in up_on_critic.bun_calls() if call["argv"][:2] == ["run", "critic-brief"]]
+    assert {call["cwd"] for call in printing} == {str(up_on_critic.hosts / ".omh" / up_on_critic.omh.commits[0])}
+
+
+def test_resuming_a_critics_run_keeps_the_items_its_commit_still_briefs_the_same(up_on_critic: Machine) -> None:
+    plant(up_on_critic, widgets_1={"sleep": 30})
+    assert run(up_on_critic, arm_path=arm(up_on_critic, timeout_s=1)) == cli.Exit.FOUND
+    plant(up_on_critic)
+
+    assert run(up_on_critic) == cli.Exit.OK
+    assert ran(up_on_critic) == ["widgets-1", "widgets-2", "widgets-1"]
+
+
+@pytest.mark.parametrize(
+    ("brief", "says"),
+    [(None, 'Script not found "critic-brief"'), ({"message": "Review."}, "schema: is required")],
+    ids=["a-commit-with-no-script", "another-shape"],
+)
+def test_a_critics_run_whose_commit_prints_no_brief_starts_nothing(
+    up_on_critic: Machine, brief: object, says: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_json(up_on_critic.bun / "fake-bun.json", {"brief": brief})
+
+    assert run(up_on_critic) == cli.Exit.FOUND
+    assert calls(up_on_critic) == []
+    assert says in caplog.text
 
 
 def test_a_run_any_round_grades_is_never_written_again(up: Machine) -> None:
