@@ -154,8 +154,9 @@ after that review fixed. To add one, copy an item's directory and hold it to the
   be in the tree at `pre_review_head`: a fix of what the review itself added is no defect of the item.
 - **`detectable_from`** is the least a reviewer must see to find the defect. The set's policy counts `diff` alone; the
   rest fall in the `out-of-view` bucket, which no score counts.
-- **`ambiguous`** marks a preference, and behaviour the ask itself prescribes. Only a lenient score counts it, unless
-  you settle it in the set's `calls.toml`.
+- **`ambiguous`** marks a preference, and behaviour the ask itself or the repo's own rules prescribe. A test of the PR
+  that states the behaviour is no reason: a review may doubt the test too. Only a lenient score counts it, unless you
+  settle it in the set's `calls.toml`.
 
 ## Running an arm
 
