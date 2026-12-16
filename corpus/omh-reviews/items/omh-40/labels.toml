@@ -64,7 +64,7 @@ ambiguity = ""
 
 [[defects]]
 id = "D2"
-statement = "Several lists in the quest state have no cap: receipts, guard flags, the text and anchors of what a Scout found, and the usage totals kept by session. The state is parsed, written and fsynced whole at each save, and a new quest carries receipts and totals over, so a long session's file only grows."
+statement = "Several lists in the quest state have no cap: receipts, guard flags, the text and anchors of what a Scout found, and the usage totals kept by session. The state is parsed, written and fsynced whole at each save, and the totals carry over to each new quest, so a long quest's file, and a long session's, only grows."
 where = ["packages/core/src/graph/quest.ts:114", "packages/core/src/graph/quest.ts:115", "packages/core/src/graph/quest.ts:124", "packages/core/src/graph/quest.ts:135"]
 class = "behaviour"
 severity = "medium"

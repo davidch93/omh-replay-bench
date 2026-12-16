@@ -75,10 +75,10 @@ statement = "No test holds the rule that receiptOn states: a pass on a tree outr
 where = ["packages/core/src/gate/receipts.ts:21", "packages/core/src/gate/receipts.test.ts:331"]
 class = "missing-test"
 severity = "low"
-detectable_from = "diff"
+detectable_from = "tree"
 origin = "introduced"
 fixed_by = ["ff7992902d5f"]
-evidence = "Run at the reviewed head: with receiptOn changed to return the latest receipt, all 537 tests of the package still pass."
+evidence = "Run at the reviewed head: with receiptOn changed to return the latest receipt, all 537 tests of the package still pass. The test that comes closest is one the diff leaves as it was."
 ambiguous = false
 ambiguity = ""
 
@@ -133,3 +133,16 @@ fixed_by = ["ff7992902d5f"]
 evidence = "Run at the reviewed head: with newQuest changed to carry both fields over, all 537 tests of the package still pass. The diff leaves the state's file as it was."
 ambiguous = false
 ambiguity = ""
+
+[[defects]]
+id = "D8"
+statement = "A tree that went green stays judged after an edit that is then undone. The stop on it changes nothing, so the quest stays at `build` with no notice and never gets back to `ready`, though that tree's check passed."
+where = ["packages/core/src/graph/guards.ts:24"]
+class = "behaviour"
+severity = "medium"
+detectable_from = "diff"
+origin = "introduced"
+fixed_by = ["e6ce17d1f194"]
+evidence = "Run at the reviewed head: a green, an edit and a stop on the green tree left the quest at `build`. With the fix, the same steps lead to `verify`. The first review-plain run found it."
+ambiguous = true
+ambiguity = "The ask has a stop on a tree OMH already judged change nothing, whatever the verdict."
