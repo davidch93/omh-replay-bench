@@ -260,9 +260,14 @@ uv run python scripts/pilot.py none-1 v0-1     # every task in run none-1, then 
 ```
 
 It needs Docker, since both the agent and the judge run a repo's `./check`: put `docker` in the config's
-`[host] tools`, and, where its socket isn't the default one, `DOCKER_HOST` in `[host.env]`. Both arms deny
-`external_directory`, `webfetch` and `websearch` in `[host.overlay]`, and `timeout_s` leaves room for four checks, the
-most OMH runs in one quest.
+`[host] tools`, and, where its socket isn't the default one, `DOCKER_HOST` in `[host.env]`. Put your shell there too, as
+`SHELL`: a host starts with a clean environment, and without it OMH counts no check that is piped into another command.
+Both arms deny `external_directory`, `webfetch` and `websearch` in `[host.overlay]`, and `timeout_s` leaves room for four
+checks, the most OMH runs in one quest.
+
+On `claude-agent`, a host keeps the Claude Code that `claude` on your `PATH` named when it came up, and the pilot refuses
+two hosts on different versions. It can't see which version an earlier run had: to add a run to an arm after an update,
+bring both hosts up with the earlier version first on your `PATH`.
 
 - **A quest** is the item's ask, given to the arm's agent in a fresh clone at the item's base. The clone has no remote,
   and no push from it can reach any address. What the host's last quest left, its clone, the judged tree and any
@@ -284,7 +289,7 @@ most OMH runs in one quest.
 - **Before an item's first quest**, the script tries its base: `./check` must run there, and `accept.sh` must fail.
 - **The budget** of the arm stops a run before its next quest, once its lines reach it.
 
-It ends with #5's table, in Markdown: a row per arm, then a row per item with the second arm's ratio to the first. With
+It ends with #5's table, in Markdown: a row per arm, then a row per item with every later arm's ratio to the first. With
 `--items` and `--out` it runs on other tasks and writes elsewhere, such as for a dry run.
 
 ## Runs, rounds and scores

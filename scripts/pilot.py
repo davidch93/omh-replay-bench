@@ -85,6 +85,8 @@ class Side:
     url: str
     password: str
     model: str
+    claude: str | None
+    """The Claude Code version the host runs its model with, or None on another provider."""
     secret: str | None
     """What the host signs in with, which no evidence may hold."""
     env: Mapping[str, str]
@@ -210,6 +212,11 @@ def open_sides(loaded: config.Config, runs: Sequence[str]) -> dict[str, Side]:
         for fact in ("opencode", "model", "overlay", "limits"):
             if getattr(first.arm, fact) != getattr(other.arm, fact):
                 raise UsageError(f"arms {first.arm.name} and {other.arm.name} differ in {fact}, not only in OMH")
+        if first.claude != other.claude:
+            raise PilotError(
+                f"host {first.arm.name} runs Claude Code {first.claude} and host {other.arm.name} {other.claude}: "
+                "bring one up again with the other's first on your PATH"
+            )
     return {run: arms[arm_of(run)] for run in runs}
 
 
@@ -225,7 +232,7 @@ def open_side(loaded: config.Config, name: str) -> Side:
     if run_rules.priced_as(arm.model) not in loaded.prices:
         raise UsageError(f"the config's [prices] hold no {run_rules.priced_as(arm.model)}")
     base, _ = host_base(loaded.host)
-    _, problems = served_check(loaded, arm, home, record, base)
+    served, problems = served_check(loaded, arm, home, record, base)
     if problems:
         raise PilotError("\n".join(str(problem) for problem in problems))
     if record.server is None or record.credential is None:
@@ -243,6 +250,7 @@ def open_side(loaded: config.Config, name: str) -> Side:
         url=record.server.url,
         password=home.password.read_text(encoding="utf-8").strip(),
         model=arm.model,
+        claude=served.claude,
         secret=secret,
         env=env,
     )
@@ -540,8 +548,8 @@ def redacted(text: str, secret: str | None) -> str:
 
 
 def table(lines: Iterable[Line], items: Sequence[str]) -> list[str]:
-    """#5's table as Markdown: each arm's counts and medians, then each item's value in each arm, with the second arm's
-    ratio to the first. A line of a task the corpus no longer holds is left out."""
+    """#5's table as Markdown: each arm's counts and medians, then each item's value in each arm, with every later
+    arm's ratio to the first. A line of a task the corpus no longer holds is left out."""
     kept = [line for line in lines if line.item in items]
     arms = list(dict.fromkeys(line.arm for line in kept))
     rows = ["| Arm | Quests | Check | Accept | Asked | Seconds | Tokens | USD | Tool calls |", f"|{' --- |' * 9}"]
@@ -553,14 +561,15 @@ def table(lines: Iterable[Line], items: Sequence[str]) -> list[str]:
     rows += ["", f"Each item, {' → '.join(arms)}, medians over an arm's runs:", ""]
     rows += ["| Item | Check | Accept | Seconds | Tokens | USD | Tool calls |", f"|{' --- |' * 7}"]
     for item in items:
-        per_arm = [own for arm in arms if (own := [line for line in kept if (line.arm, line.item) == (arm, item)])]
+        per_arm = {arm: own for arm in arms if (own := [line for line in kept if (line.arm, line.item) == (arm, item)])}
         if not per_arm:
             continue
-        cells = [" → ".join(passed(own, judge) for own in per_arm) for judge in ("check", "accept")]
+        cells = [" → ".join(passed(own, judge) for own in per_arm.values()) for judge in ("check", "accept")]
         for measure, shown in MEASURES:
-            values = [statistics.median(measure(line) for line in own) for own in per_arm]
-            ratio = f" ({values[1] / values[0]:.2f}x)" if len(values) == 2 and values[0] else ""
-            cells.append(" → ".join(map(shown, values)) + ratio)
+            values = {arm: statistics.median(measure(line) for line in own) for arm, own in per_arm.items()}
+            first = values.get(arms[0])
+            ratios = {arm: f" ({value / first:.2f}x)" for arm, value in values.items() if first and arm != arms[0]}
+            cells.append(" → ".join(shown(value) + ratios.get(arm, "") for arm, value in values.items()))
         rows.append(f"| {' | '.join([item, *cells])} |")
     return rows
 
