@@ -269,6 +269,9 @@ On `claude-agent`, a host keeps the Claude Code that `claude` on your `PATH` nam
 two hosts on different versions. It can't see which version an earlier run had: to add a run to an arm after an update,
 bring both hosts up with the earlier version first on your `PATH`.
 
+Keep the machine awake until the pilot ends, on macOS with `caffeinate -i -s` before the command: a laptop that sleeps
+stops the quest it is in.
+
 - **A quest** is the item's ask, given to the arm's agent in a fresh clone at the item's base. The clone has no remote,
   and no push from it can reach any address. What the host's last quest left, its clone, the judged tree and any
   container on them, is gone by then.
