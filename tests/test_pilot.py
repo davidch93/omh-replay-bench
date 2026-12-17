@@ -15,7 +15,7 @@ from replay_bench import cli
 from replay_bench.adapters import proc
 
 import pilot
-from support import PIN, PLANTED_KEY, Machine, bench, fakes, git
+from support import GIT_ENV, PIN, PLANTED_KEY, Machine, bench, fakes, git
 
 IMAGE = "example@sha256:" + "0" * 64
 HOST_QUESTION = f"{pilot.HOST_CANCELLED} this run cannot answer: The check still fails"
@@ -244,7 +244,11 @@ def test_a_clone_can_push_nowhere(up: Machine) -> None:
     paths = [str(repo), f"file://{repo}", "near"]
     for address in [*paths, "http://host.invalid/b.git", "https://host.invalid/b.git", "me@host.invalid:b.git"]:
         push = subprocess.run(
-            ["git", "-C", str(work), "push", address, "HEAD:x"], capture_output=True, text=True, check=False
+            ["git", "-C", str(work), "push", address, "HEAD:x"],
+            env=GIT_ENV,  # in a git hook of a linked worktree, the test's own names that worktree's repo
+            capture_output=True,
+            text=True,
+            check=False,
         )
         assert (push.returncode, "/dev/null/no-push/" in push.stderr) == (128, True), address
     assert (git("-C", str(work), "remote"), git("-C", str(repo), "branch", "--list", "x")) == ("", "")
