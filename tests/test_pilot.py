@@ -15,7 +15,7 @@ from replay_bench import cli
 from replay_bench.adapters import proc
 
 import pilot
-from support import GIT_ENV, PIN, PLANTED_KEY, Machine, bench, fakes, git
+from support import CLAUDE_PIN, GIT_ENV, PIN, PLANTED_KEY, Machine, bench, fakes, git, install_claude, write_json
 
 IMAGE = "example@sha256:" + "0" * 64
 HOST_QUESTION = f"{pilot.HOST_CANCELLED} this run cannot answer: The check still fails"
@@ -301,6 +301,26 @@ def test_arms_that_differ_in_more_than_omh_are_refused(up: Machine, caplog: pyte
     assert "differ in limits, not only in OMH" in caplog.text
 
 
+def test_hosts_that_run_different_claude_codes_are_refused(ready: Machine, caplog: pytest.LogCaptureFixture) -> None:
+    ready.on_claude()
+    ready.config(tools=["git", "docker"], claude_token=str(ready.token))
+    on_path = ready.bun / "claude"
+    for arm, version in (("none", "2.1.326"), ("v0", "2.1.999")):
+        path = ready.root / f"{arm}.toml"
+        path.write_text(path.read_text(encoding="utf-8").replace(PIN, CLAUDE_PIN), encoding="utf-8")
+        installed = ready.root / f"claude-{version}"
+        install_claude(installed)
+        write_json(installed / "fake-claude.json", {"version": version})
+        on_path.unlink()
+        on_path.symlink_to(installed / "claude")
+        start(ready, arm)
+
+    assert run(ready, "none-1", "v0-1") == cli.Exit.FOUND
+
+    assert "host none runs Claude Code 2.1.326 and host v0 2.1.999" in caplog.text
+    assert lines(ready) == []
+
+
 def test_a_run_not_named_for_an_arm_is_refused(ready: Machine, caplog: pytest.LogCaptureFixture) -> None:
     assert run(ready, "none") == cli.Exit.USAGE
     assert "name it <arm>-<n>" in caplog.text
@@ -328,7 +348,7 @@ def test_every_task_in_this_repo_reads() -> None:
     assert len(pilot.read_items(pilot.TUTORIALS)) == len(list(pilot.TUTORIALS.iterdir()))
 
 
-def test_the_table_gives_each_arms_medians_and_each_items_ratio() -> None:
+def test_the_table_gives_each_arms_medians_and_each_items_ratios_to_the_first() -> None:
     done = pilot.Line(
         run="none-1",
         item="a",
@@ -349,19 +369,23 @@ def test_the_table_gives_each_arms_medians_and_each_items_ratio() -> None:
     )
     second = replace(done, item="b", seconds=300, cache_read=2900, usd=1.5, tool_calls=30, accept=0)
     v0 = replace(done, run="v0-1", seconds=125, accept=0, ended="asked", asked="omh")
+    later = replace(v0, run="v0-69-1", seconds=110, ended="done", asked=None)
+    unmatched = replace(later, item="c", seconds=40)
     gone = replace(done, item="replaced", seconds=9000)
 
-    assert pilot.table([done, second, v0, gone], ["a", "b"]) == [
+    assert pilot.table([done, second, v0, later, unmatched, gone], ["a", "b", "c"]) == [
         "| Arm | Quests | Check | Accept | Asked | Seconds | Tokens | USD | Tool calls |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         "| none | 2 | 2/2 | 1/2 | 0 | 200 | 2,000 | 1.00 | 20 |",
         "| v0 | 1 | 1/1 | 1/1 | 1 | 125 | 1,000 | 0.50 | 10 |",
+        "| v0-69 | 2 | 2/2 | 2/2 | 0 | 75 | 1,000 | 0.50 | 10 |",
         "",
-        "Each item, none → v0, medians over an arm's runs:",
+        "Each item, none → v0 → v0-69, medians over an arm's runs:",
         "",
         "| Item | Check | Accept | Seconds | Tokens | USD | Tool calls |",
         "| --- | --- | --- | --- | --- | --- | --- |",
-        "| a | 1/1 → 1/1 | 0/1 → 1/1 | 100 → 125 (1.25x) | 1,000 → 1,000 (1.00x) | 0.50 → 0.50 (1.00x) "
-        "| 10 → 10 (1.00x) |",
+        "| a | 1/1 → 1/1 → 1/1 | 0/1 → 1/1 → 1/1 | 100 → 125 (1.25x) → 110 (1.10x) "
+        "| 1,000 → 1,000 (1.00x) → 1,000 (1.00x) | 0.50 → 0.50 (1.00x) → 0.50 (1.00x) | 10 → 10 (1.00x) → 10 (1.00x) |",
         "| b | 1/1 | 1/1 | 300 | 3,000 | 1.50 | 30 |",
+        "| c | 1/1 | 1/1 | 40 | 1,000 | 0.50 | 10 |",
     ]
