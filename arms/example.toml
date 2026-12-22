@@ -5,7 +5,7 @@
 # The arm's name. It goes into directory names, so it holds only letters, digits, '.', '_' and '-'. By convention an
 # arm on OpenCode alone is named none-<model>, such as none-example-model.
 name = "example-reviewer"
-# The role: "reviewer" or "critic", which `bench run` replays, or "quest", which does a task for `scripts/pilot.py`.
+# The role: "reviewer" or "critic", which `bench run` replays, or "quest", which does a task for `scripts/ship.py`.
 role = "reviewer"
 # What the role is told about the change. The reviewer's shapes:
 #   "blind"           the ask, and the issues as they stood when the quest began;
@@ -17,8 +17,8 @@ role = "reviewer"
 brief = "blind"
 
 [host]
-# The OpenCode CLI version the scratch host runs. OMH v0 runs on 2.5.1 and later 2.5 releases.
-opencode = "2.5.1"
+# The OpenCode CLI version the scratch host runs. OMH v0.2.0 runs on 2.5.1 and on every 2.6.
+opencode = "2.6.1"
 
 # Optional: a raw table merged last into the host's generated opencode.jsonc, table by table. Every value needs a JSON
 # form, so no TOML dates or times. It cannot hold `plugin` or `plugins`: OMH's entry comes from [omh].
@@ -63,7 +63,8 @@ opencode = "2.5.1"
 #                     directory, and `~` is expanded.
 # A critic needs `commit`, and takes neither `bundle` nor options: its host stages the commit to print the briefs, and
 # loads no plugin.
-commit = "a5a1e3aac8a87d4f34c4bcad9530ea8820f29500"
+# This one is the commit that v0.2.0 was made from. A release's tag holds the built package, which is a `bundle`.
+commit = "f9b16b8396041c93a2e19a64a5dc0695506d7346"
 
 # Optional: OMH's plugin options, passed as the host's plugin entry passes them. Give two arms you compare the same
 # options.

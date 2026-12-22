@@ -46,14 +46,14 @@
 # store = "~/.local/share/opencode/opencode.db"
 # Programs on your PATH that each host's bin/ links, ahead of /usr/bin and /bin. gh, glab and opencode are refused.
 # Default: ["git", "rg", "uv", "python3"].
-# tools = ["git", "rg", "uv", "python3"]  # and "docker" for the pilot, whose tasks' checks run in containers
+# tools = ["git", "rg", "uv", "python3"]  # and "docker" for the ship bench, whose tasks' checks run in containers
 
 # Optional: variables each host's processes get, such as uv's caches shared with yours. HOME, PATH, TMPDIR, LANG,
 # XDG_*, OPENCODE_*, CLAUDE_CODE_OAUTH_TOKEN and CLAUDE_CODE_TMPDIR are refused: the host sets them itself.
 # [host.env]
 # UV_CACHE_DIR = "~/.cache/uv"
-# DOCKER_HOST = "unix:///path/to/docker.sock"  # for the pilot, where Docker's socket isn't the default one
-# SHELL = "/bin/zsh"  # for the pilot, or OMH counts no check that is piped into another command
+# DOCKER_HOST = "unix:///path/to/docker.sock"  # for the ship bench, where Docker's socket isn't the default one
+# SHELL = "/bin/zsh"  # for the ship bench, or OMH counts no check that is piped into another command
 
 [fields]
 # Required by `bench run`: the directories your field repos are checked out under, such as the workspace that holds

@@ -8,7 +8,7 @@ purpose, update the rule in the same commit.
 - **What counts as field content:** the code, diffs, labels, transcripts, asks, and issue or PR bodies of a field repo.
   It lives in the data root outside this repo, and never enters a commit, an issue or a PR here, quoted or paraphrased.
 - **What the repo holds:** the engine, its docs, `config.example.toml`, `arms/example.toml`, synthetic test fixtures,
-  versioned prompts, `scripts/`, and `corpus/`: the hand-written sources of the v0 sets and the pilot's tasks (#2,
+  versioned prompts, `scripts/`, and `corpus/`: the hand-written sources of the v0 sets and the ship bench's tasks (#2,
   #3). Everything in `corpus/` derives from public repos, so field content still never enters the repo. Nothing else.
   An arm you run names your providers, so it lives in the data root's `arms/`.
 - **What the guard refuses.** `field-guard` (`src/replay_bench/guard.py`, also `bench guard <path>…`) runs through
@@ -62,12 +62,18 @@ purpose, update the rule in the same commit.
 ## The ship bench (`scripts/ship.py`)
 
 - **One file, outside the engine.** It calls the adapters and `cli/common.py`, and nothing under `src/` imports it. The
-  ban on `subprocess` and `os.environ` holds there too. What the pilot shows to be worth keeping moves into `src/`.
+  ban on `subprocess` and `os.environ` holds there too. What it shows to be worth keeping moves into `src/`.
 - **Its own formats.** It reads `item.toml` and writes `results.jsonl` itself, with no `schema_version`: a line whose
-  keys aren't the script's is refused.
-- **Arms differ in OMH alone.** A v0 arm's commit doesn't move until the pilot's table is posted on #5.
-- **A quest finds nothing of another's**: no clone, judged tree or running container. The dependency cache is the one
-  thing they share.
+  keys aren't the script's is refused. It reads OMH's trace as omh's `docs/reference/files.md` gives it, and skips a
+  row it can't read.
+- **Arms differ in OMH alone.** An OMH arm's commit doesn't move while its runs are compared: another commit is
+  another arm.
+- **A quest finds nothing of another's**: no clone, remote, judged tree or running container. The dependency cache is
+  the one thing they share.
+- **A push reaches the quest's own remote and nothing else.** Only `origin`, by name, takes one. Every address goes
+  nowhere, the address of `origin` included.
+- **What went out is what the remote holds.** The judge reads the commit there, never what the agent, OMH's trace or
+  the work tree says was pushed.
 - **Nothing of the judge's reaches an agent**: not `accept.sh`, the files beside it or the rubric, in the ask, the
   clone or the repo's history.
 - **An `accept.sh` fails at its base and passes on a solution written by hand** before it counts. It checks what the
