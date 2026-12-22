@@ -65,6 +65,9 @@ AUTHOR = {"user.name": "Quest", "user.email": "quest@example.invalid"}
 """Who a quest's commits are by. A host's home has no git identity, and without one git refuses to commit."""
 REFUSED = "fix"
 """The verdict of a review that refused the push, in OMH's trace. `ship` let it out, and `error` never came back."""
+TRACE = 1
+"""The version of OMH's trace that `omh_said` reads, as each row's `v`. OMH raises it for a change that an older
+reader would misread."""
 
 HOST_CANCELLED = "Cancelled a request for input"
 """How 2.5.1's `opencode run` reports a question of a plugin's that it cannot answer, before it exits 1."""
@@ -588,7 +591,8 @@ def keep_omh(state: Path, to: Path, secret: str | None) -> None:
 def omh_said(trace: Path) -> tuple[tuple[str, ...], str | None, tuple[str, ...]]:
     """What OMH's trace holds of a quest's pushes: each review's verdict, the model of the last review that names one,
     and the guard's verdict on each push, with its rule where it has one. OMH's `docs/reference/files.md` gives the
-    rows. A line that is no such row is skipped, as OMH's own reader skips it."""
+    rows. A line that is no such row is skipped, as OMH's own reader skips it. One of another version is not: skipped,
+    it would read as an OMH that reviewed nothing, so the script stops there."""
     reviews: list[str] = []
     guard: list[str] = []
     critic: str | None = None
@@ -597,12 +601,19 @@ def omh_said(trace: Path) -> tuple[tuple[str, ...], str | None, tuple[str, ...]]
             row = json.loads(text)
         except json.JSONDecodeError:
             continue
-        if not isinstance(row, dict) or not isinstance(verdict := row.get("verdict"), str):
+        if not isinstance(row, dict) or (kind := row.get("kind")) not in ("review", "ship"):
             continue
-        if row.get("kind") == "review":
+        if row.get("v") != TRACE:
+            raise ShipError(
+                f"{trace}: a {kind} row of version {row.get('v')}, and this script reads version {TRACE}: read what "
+                "changed in omh's packages/core/src/trace/rows.ts, then update omh_said"
+            )
+        if not isinstance(verdict := row.get("verdict"), str):
+            continue
+        if kind == "review":
             reviews.append(verdict)
             critic = model if isinstance(model := row.get("model"), str) else critic
-        elif row.get("kind") == "ship":
+        else:
             guard.append(f"{verdict}:{rule}" if isinstance(rule := row.get("rule"), str) else verdict)
     return tuple(reviews), critic, tuple(guard)
 
