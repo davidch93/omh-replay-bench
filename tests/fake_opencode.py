@@ -104,6 +104,7 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
     - `gh`: arguments the role runs `gh` with, in its directory, its output streamed as a shell call's;
     - `tool`: a tool call's input, streamed before the steps;
     - `files`: files the role writes, each path's text;
+    - `shell`: commands the role then runs in its directory, each an argv, such as a commit and its push;
     - `question`: what the role's own question is answered with, streamed as a failed `question` call;
     - `subagent`: the tokens of a session the role starts, which the stream doesn't show;
     - `steps`: each step's `cost` and `tokens`;
@@ -144,7 +145,10 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
     if "tool" in plan:
         emit("tool_use", part={"tool": "read", "state": {"status": "completed", "input": plan["tool"], "output": ""}})
     for path, text in plan.get("files", {}).items():
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(text, encoding="utf-8")
+    for command in plan.get("shell", []):
+        subprocess.run(command, capture_output=True, check=True)
     if "question" in plan:
         emit("tool_use", part={"tool": "question", "state": {"status": "error", "error": plan["question"]}})
     for number, step in enumerate(plan["steps"]):

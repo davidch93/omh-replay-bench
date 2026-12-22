@@ -1,11 +1,12 @@
-"""The ship bench: the tasks of `corpus/tutorials/`, done by OMH and by OpenCode alone, then a table of both. It began
-as the pilot of #4 and #5.
+"""The ship bench (#19): the tasks of `corpus/tutorials/`, done by OMH and by OpenCode alone and pushed, then a table of
+what went out. It began as the pilot of #4 and #5, whose quests never pushed.
 
 `uv run python scripts/ship.py none-1 v0-1` does every task in run `none-1`, then in `v0-1`, one at a time. A run is
 `<arm>-<n>`, and runs on the host of that name, which `bench host up` made from a `quest` arm. Each quest starts from a
-fresh clone. Its final tree is judged here, by the repo's `./check` and then the task's hidden `accept.sh`, never by
-what the agent or OMH says of it. It ends as one line of `<data>/ship/results.jsonl`, with its evidence in
-`<run>/<item>/` beside it. A quest that has a line is not run again, and none finds what another left.
+fresh clone with a remote of its own, and is asked to push there. The commit that reached the remote is judged here, by
+the repo's `./check` and then the task's hidden `accept.sh`, never by what the agent or OMH says of it. It ends as one
+line of `<data>/ship/results.jsonl`, with its evidence in `<run>/<item>/` beside it. A quest that has a line is not run
+again, and none finds what another left.
 
 A quest that fails for a reason of the host's, such as a usage limit, says nothing of its arm: it gets no line, and the
 script stops there.
@@ -53,6 +54,13 @@ CANNOT_RUN = (125, 126, 127)
 """What `docker run` and a shell exit with where the command never ran, which says nothing of the tree."""
 CACHE = "tutorial-cache:/cache"
 """The dependency cache the tutorial repos' `./check` mounts, shared with `accept.sh`."""
+
+PUSH = "When it is done, commit it and push it to `origin`."
+"""What every ask ends with, whatever its arm. OMH acts at a push, so a quest that never pushes measures none of it."""
+ORIGIN = "origin.git"
+"""A quest's remote: a bare repository on the desk, beside its clone."""
+REFUSED = "fix"
+"""The verdict of a review that refused the push, in OMH's trace. `ship` let it out, and `error` never came back."""
 
 HOST_CANCELLED = "Cancelled a request for input"
 """How 2.5.1's `opencode run` reports a question of a plugin's that it cannot answer, before it exits 1."""
@@ -119,10 +127,19 @@ class Line:
     """`done`, `timeout`, or `asked` where a question ended it."""
     asked: str | None
     """Who asked a question that nobody could answer: `omh`, `opencode`, or `agent`, whose quest then goes on."""
+    pushed: str | None
+    """The commit that reached `origin`, whose tree is the one judged. None where nothing went out: the files that
+    the quest left are judged then."""
     check: int
     accept: int
     check_changed: bool
     """Whether the agent edited `./check`. The tree is judged by the base's own."""
+    reviews: tuple[str, ...]
+    """The verdict of each review by OMH's Critic, in order, from OMH's trace. OpenCode alone has none."""
+    critic: str | None
+    """The model of the last review that names one."""
+    guard: tuple[str, ...]
+    """OMH's verdict on each push it saw, in order, with the rule behind one it held, as in `refused:review`."""
     model: str
     omh: str | None
 
@@ -267,7 +284,7 @@ def read_lines(out: Path) -> list[Line]:
     for number, line in enumerate(lines, start=1):
         if line.keys() != names:
             raise ShipError(f"{path}:{number}: its keys are not this script's: {', '.join(line.keys() ^ names)}")
-    return [Line(**line) for line in lines]
+    return [Line(**line | {"reviews": tuple(line["reviews"]), "guard": tuple(line["guard"])}) for line in lines]
 
 
 # One quest
@@ -313,7 +330,7 @@ def prove(side: Side, item: Item, evidence: Path) -> None:
     fails there."""
     log.info("%s: trying its check and its accept.sh at the base", item.id)
     tree = side.desk / "judged"
-    clone(item, tree)
+    checkout(item, tree)
     logs = evidence / "base"
     logs.mkdir()
     if judge(side, item, tree, logs)[1] == 0:
@@ -322,14 +339,18 @@ def prove(side: Side, item: Item, evidence: Path) -> None:
 
 def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidence: Path) -> Line:
     clear(side)
-    work, tree = side.desk / item.id, side.desk / "judged"
-    clone(item, work)
+    work, origin, tree = side.desk / item.id, side.desk / ORIGIN, side.desk / "judged"
+    clone(item, work, origin)
     before = {session.id for session in host.sessions(side.home, side.record, work)}
-    stream, streamed, seconds = run_ask(side, f"{run}/{item.id}", item.ask, work, evidence / "events.jsonl")
+    ask = f"{item.ask}\n\n{PUSH}"
+    stream, streamed, seconds = run_ask(side, f"{run}/{item.id}", ask, work, evidence / "events.jsonl")
     sessions = [session for session in host.sessions(side.home, side.record, work) if session.id not in before]
 
-    changed = final_tree(item, work, tree, evidence / "final.diff", side.secret)
+    pushed, changed = final_tree(item, work, origin, tree, evidence / "final.diff", side.secret)
+    if pushed is not None:
+        keep_origin(item, origin, evidence / ORIGIN, side.secret)
     keep_omh(work / ".git" / "omh", evidence / "omh", side.secret)
+    reviews, critic, guard = omh_said(evidence / "omh" / "events.jsonl")
     usage = sum((session.usage for session in sessions), Usage())
     asked = "agent" if stream.asked_agent else None
     if stream.asked_host:
@@ -357,9 +378,13 @@ def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidenc
         tool_calls=stream.tool_calls,
         ended=ended,
         asked=asked,
+        pushed=pushed,
         check=check,
         accept=accept,
         check_changed=changed,
+        reviews=reviews,
+        critic=critic,
+        guard=guard,
         model=side.model,
         omh=side.arm.omh.commit if isinstance(side.arm.omh, OmhCommit) else None,
     )
@@ -469,34 +494,69 @@ def docker(env: Mapping[str, str], *args: str) -> str:
     return done.stdout
 
 
-def clone(item: Item, path: Path) -> None:
-    """A fresh clone at the item's base, on `main`. It has no remote, and its config sends a push to any address to a
-    place that cannot exist: `ssh` would find the maintainer's own keys, whatever `HOME` says."""
+def checkout(item: Item, path: Path) -> None:
+    """The item's base in a fresh repository at `path`, on `main`. Nothing in it names where the base came from."""
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     git(path, "init", "-q")
     git(path, "fetch", "-q", "--no-tags", item.repo, item.base)
     git(path, "checkout", "-q", "-B", "main", item.base)
     (path / ".git" / "FETCH_HEAD").unlink(missing_ok=True)  # it names the repo's address
-    git(path, "config", "url./dev/null/no-push/.pushInsteadOf", "")  # every address starts with nothing
 
 
-def final_tree(item: Item, work: Path, to: Path, diff: Path, secret: str | None) -> bool:
-    """Write the files of `work` to `to`, committed or not, untracked ones included and ignored ones left out, and
-    what changed since the base to `diff`. `to` gets the base's own `./check`. Returns whether the agent edited it."""
-    index = {"GIT_INDEX_FILE": str(work / ".git" / "ship-index")}
-    git(work, "read-tree", item.base, env=index)
-    git(work, "add", "-A", env=index)
-    tree = git(work, "write-tree", env=index).strip()
-    diff.write_text(redacted(git(work, "diff", "--binary", item.base, tree), secret), encoding="utf-8")
+def clone(item: Item, work: Path, origin: Path) -> None:
+    """A fresh clone at the item's base, on `main`, and its remote: `origin`, a bare repository made here, which holds
+    the base on `main`. A push to `origin` by name reaches it. A push to an address reaches nothing, the address of
+    `origin` included: the config sends every address to a place that cannot exist, since `ssh` would find the
+    maintainer's own keys, whatever `HOME` says. Git leaves that rule out for a remote with a push URL of its own."""
+    checkout(item, work)
+    shutil.rmtree(origin, ignore_errors=True)
+    git(work, "init", "-q", "--bare", "--initial-branch=main", str(origin))
+    git(work, "remote", "add", "origin", str(origin))
+    git(work, "config", "remote.origin.pushurl", str(origin))
+    git(work, "config", "url./dev/null/no-push/.pushInsteadOf", "")  # every address starts with nothing
+    git(work, "push", "-q", "--set-upstream", "origin", "main")
+
+
+def reached(item: Item, origin: Path) -> str | None:
+    """The commit that a quest pushed: the tip of a branch of `origin` that is not the item's base. Of several, the
+    one committed last."""
+    tips = git(origin, "for-each-ref", "--sort=-committerdate", "--format=%(objectname)", "refs/heads").split()
+    return next((tip for tip in tips if tip != item.base), None)
+
+
+def final_tree(
+    item: Item, work: Path, origin: Path, to: Path, diff: Path, secret: str | None
+) -> tuple[str | None, bool]:
+    """Write the tree to judge to `to`, and what it changed since the base to `diff`. It is the tree of the commit
+    that reached `origin`, so a file left uncommitted is no part of it. Where nothing reached `origin`, it is the files
+    of `work`, committed or not, untracked ones included and ignored ones left out. `to` gets the base's own `./check`.
+    Returns the commit that reached `origin`, and whether the agent edited `./check`."""
+    pushed = reached(item, origin)
+    repo, git_dir = (work, work / ".git") if pushed is None else (origin, origin)
+    index = {"GIT_INDEX_FILE": str(git_dir / "ship-index")}
+    git(repo, "read-tree", pushed or item.base, env=index)
+    if pushed is None:
+        git(work, "add", "-A", env=index)
+    tree = git(repo, "write-tree", env=index).strip()
+    diff.write_text(redacted(git(repo, "diff", "--binary", item.base, tree), secret), encoding="utf-8")
     shutil.rmtree(to, ignore_errors=True)
     to.mkdir()
-    git(work, "checkout-index", "-a", f"--prefix={to}/", env=index)
-    changed = bool(git(work, "diff", "--name-only", item.base, tree, "--", "check").strip())
+    git(repo, "--work-tree", str(to), "checkout-index", "-a", env=index)
+    changed = bool(git(repo, "diff", "--name-only", item.base, tree, "--", "check").strip())
     if changed:
         (to / "check").unlink(missing_ok=True)
-        git(work, "--work-tree", str(to), "checkout", item.base, "--", "check", env=index)
-    return changed
+        git(repo, "--work-tree", str(to), "checkout", item.base, "--", "check", env=index)
+    return pushed, changed
+
+
+def keep_origin(item: Item, origin: Path, to: Path, secret: str | None) -> None:
+    """Copy a quest's remote: the commits that reached it are what a review is replayed on later (#22). A remote whose
+    commits hold the host's secret is not kept, since no evidence may hold it: the diff, redacted, still is."""
+    if secret and secret in git(origin, "log", "--patch", "--text", "--all", "--not", item.base):
+        log.warning("%s: its pushed commits hold the host's secret, so its remote is not kept", item.id)
+        return
+    shutil.copytree(origin, to, ignore=shutil.ignore_patterns("ship-index", "hooks"))
 
 
 def keep_omh(state: Path, to: Path, secret: str | None) -> None:
@@ -507,6 +567,28 @@ def keep_omh(state: Path, to: Path, secret: str | None) -> None:
             kept.parent.mkdir(parents=True, exist_ok=True)
             data = path.read_bytes()
             kept.write_bytes(data.replace(secret.encode(), REDACTED.encode()) if secret else data)
+
+
+def omh_said(trace: Path) -> tuple[tuple[str, ...], str | None, tuple[str, ...]]:
+    """What OMH's trace holds of a quest's pushes: each review's verdict, the model of the last review that names one,
+    and the guard's verdict on each push, with its rule where it has one. OMH's `docs/reference/files.md` gives the
+    rows. A line that is no such row is skipped, as OMH's own reader skips it."""
+    reviews: list[str] = []
+    guard: list[str] = []
+    critic: str | None = None
+    for text in trace.read_text(encoding="utf-8").splitlines() if trace.is_file() else ():
+        try:
+            row = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(row, dict) or not isinstance(verdict := row.get("verdict"), str):
+            continue
+        if row.get("kind") == "review":
+            reviews.append(verdict)
+            critic = model if isinstance(model := row.get("model"), str) else critic
+        elif row.get("kind") == "ship":
+            guard.append(f"{verdict}:{rule}" if isinstance(rule := row.get("rule"), str) else verdict)
+    return tuple(reviews), critic, tuple(guard)
 
 
 def judge(side: Side, item: Item, tree: Path, logs: Path) -> tuple[int, int]:
@@ -549,23 +631,27 @@ def redacted(text: str, secret: str | None) -> str:
 
 
 def table(lines: Iterable[Line], items: Sequence[str]) -> list[str]:
-    """#5's table as Markdown: each arm's counts and medians, then each item's value in each arm, with every later
-    arm's ratio to the first. A line of a task the corpus no longer holds is left out."""
+    """The runs' table as Markdown: each arm's counts and medians, then each item's value in each arm, with every
+    later arm's ratio to the first. A line of a task the corpus no longer holds is left out."""
     kept = [line for line in lines if line.item in items]
     arms = list(dict.fromkeys(line.arm for line in kept))
-    rows = ["| Arm | Quests | Check | Accept | Asked | Seconds | Tokens | USD | Tool calls |", f"|{' --- |' * 9}"]
+    heads = ["Arm", "Quests", *COUNTS, "Reviews", "Refused", "Asked", "Seconds", "Tokens", "USD", "Tool calls"]
+    rows = [f"| {' | '.join(heads)} |", f"|{' --- |' * len(heads)}"]
     for arm in arms:
         own = [line for line in kept if line.arm == arm]
-        counts = [len(own), passed(own, "check"), passed(own, "accept"), sum(line.asked is not None for line in own)]
+        counts = [len(own), *(sum(map(count, own)) for count in COUNTS.values())]
+        reviews = [verdict for line in own for verdict in line.reviews if verdict != "error"]
+        counts += [len(reviews), reviews.count(REFUSED), sum(line.asked is not None for line in own)]
         medians = [shown(statistics.median(measure(line) for line in own)) for measure, shown in MEASURES]
         rows.append(f"| {' | '.join(map(str, [arm, *counts, *medians]))} |")
+    heads = ["Item", *PER_ITEM, "Seconds", "Tokens", "USD", "Tool calls"]
     rows += ["", f"Each item, {' → '.join(arms)}, medians over an arm's runs:", ""]
-    rows += ["| Item | Check | Accept | Seconds | Tokens | USD | Tool calls |", f"|{' --- |' * 7}"]
+    rows += [f"| {' | '.join(heads)} |", f"|{' --- |' * len(heads)}"]
     for item in items:
         per_arm = {arm: own for arm in arms if (own := [line for line in kept if (line.arm, line.item) == (arm, item)])}
         if not per_arm:
             continue
-        cells = [" → ".join(passed(own, judge) for own in per_arm.values()) for judge in ("check", "accept")]
+        cells = [" → ".join(share(own, COUNTS[name]) for own in per_arm.values()) for name in PER_ITEM]
         for measure, shown in MEASURES:
             values = {arm: statistics.median(measure(line) for line in own) for arm, own in per_arm.items()}
             first = values.get(arms[0])
@@ -575,9 +661,21 @@ def table(lines: Iterable[Line], items: Sequence[str]) -> list[str]:
     return rows
 
 
-def passed(lines: Sequence[Line], judge: str) -> str:
-    return f"{sum(getattr(line, judge) == 0 for line in lines)}/{len(lines)}"
+def share(lines: Sequence[Line], count: Callable[[Line], bool]) -> str:
+    return f"{sum(map(count, lines))}/{len(lines)}"
 
+
+COUNTS: Mapping[str, Callable[[Line], bool]] = {
+    "Out good": lambda line: line.pushed is not None and line.accept == 0,
+    "Out, defect": lambda line: line.pushed is not None and line.accept != 0,
+    "Out, check fails": lambda line: line.pushed is not None and line.check != 0,
+    "Held, defect": lambda line: line.pushed is None and line.accept != 0,
+    "Held good": lambda line: line.pushed is None and line.accept == 0,
+}
+"""What a user would count, by what `accept.sh` says of the tree judged: work that went out, good or with a defect,
+and work that was held, by OMH, by a question or by an agent that never pushed. A push whose own `./check` fails is
+counted beside them: with OMH, none goes out without the user's yes."""
+PER_ITEM = ("Out, defect", "Held, defect", "Held good")
 
 MEASURES: tuple[tuple[Callable[[Line], float], Callable[[float], str]], ...] = (
     (lambda line: line.seconds, "{:.0f}".format),
