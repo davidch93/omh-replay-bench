@@ -246,7 +246,7 @@ def test_the_example_arm_loads() -> None:
 
     assert (arm.role, arm.omh, arm.limits) == (
         "reviewer",
-        OmhCommit(commit="a5a1e3aac8a87d4f34c4bcad9530ea8820f29500"),
+        OmhCommit(commit="f9b16b8396041c93a2e19a64a5dc0695506d7346"),
         Limits(timeout_s=1800, budget_usd=40, jobs=4),
     )
 

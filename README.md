@@ -3,9 +3,9 @@
 Replays OMH's judging roles on frozen inputs and scores what they find against the maintainer's own later fixes. It
 replays a plain `reviewer` and OMH's `critic`, on arms that each pin a commit of OMH v0 or run OpenCode alone, and
 every step is one command: host up, run, match, score, compare, host down. A script beside it,
-[`scripts/ship.py`](scripts/ship.py), has OMH v0 and OpenCode alone do whole tasks (see
-[Running the pilot](#running-the-pilot)). The engine as it last ran against OMH 4.13, with its oracle and its kit
-imports, is tagged `v4-replay`.
+[`scripts/ship.py`](scripts/ship.py), has OMH and OpenCode alone do whole tasks and push them, and counts what went out
+(see [Running the ship bench](#running-the-ship-bench)). The engine as it last ran against OMH 4.13, with its oracle
+and its kit imports, is tagged `v4-replay`.
 
 The method:
 
@@ -166,7 +166,7 @@ after that review fixed. To add one, copy an item's directory and hold it to the
 
 ### The `tutorials` corpus
 
-[`corpus/tutorials/`](corpus/tutorials) holds the tasks that compare OMH v0 with OpenCode alone (#3). Each is an
+[`corpus/tutorials/`](corpus/tutorials) holds the tasks that compare OMH with OpenCode alone (#3). Each is an
 upgrade or a port that one of the maintainer's public `*-tutorial` repos needs anyway. The first four are the pilot's,
 chosen to differ in what can go wrong:
 
@@ -184,10 +184,10 @@ chosen to differ in what can go wrong:
 - **Depth** is how much has to be settled before the first edit. *direct*: nothing, as the ask names one change in one
   place. *standard*: a look around, as the change spans files or modules and has a consequence the ask doesn't name.
   *deep*: a design, as there are several ways to do it and the choice is hard to undo.
-- **`accept.sh`** is the hidden acceptance check, with the files it needs beside it. It runs on the final tree in the
-  item's image, and it fails at the base. It may check what the ask says or plainly implies: the versions reached, the
-  APIs gone, and that the code still does what it did. It may not check how that was done, and neither may it ask for
-  tests, docs or a style. What only a reader can tell goes in the rubric.
+- **`accept.sh`** is the hidden acceptance check, with the files it needs beside it. It runs on the tree judged, in
+  the item's image, and it fails at the base. It may check what the ask says or plainly implies: the versions reached,
+  the APIs gone, and that the code still does what it did. It may not check how that was done, and neither may it ask
+  for tests, docs or a style. What only a reader can tell goes in the rubric.
 
 Neither `accept.sh` nor the rubric reaches the agent. To try an `accept.sh` on a tree by hand, from inside the tree:
 
@@ -248,52 +248,72 @@ uv run bench run <data>/arms/v0.toml gpt-2                             # the res
 - **Repeats** are runs: three attempts of an arm are `bench run <arm> gpt-2-1`, `gpt-2-2` and `gpt-2-3`, and
   `bench compare` pools them as one side, `gpt-2-1,gpt-2-2,gpt-2-3`.
 
-## Running the pilot
+## Running the ship bench
 
-The pilot compares OMH v0 with OpenCode alone on the [`tutorials` corpus](#the-tutorials-corpus). It is one script,
-and its arms are `quest` arms that differ in `[omh]` alone, each up on the host of its name:
+The ship bench compares OMH with OpenCode alone where OMH acts: at the push. Each arm's agent does a task of the
+[`tutorials` corpus](#the-tutorials-corpus) and is asked to push it, and the bench judges what reached the remote. It
+is one script, and its arms are `quest` arms that differ in `[omh]` alone, each up on the host of its name:
 
 ```sh
 uv run bench host up <data>/arms/none.toml
-uv run bench host up <data>/arms/v0.toml
-uv run python scripts/ship.py none-1 v0-1     # every task in run none-1, then in v0-1, one quest at a time
+uv run bench host up <data>/arms/omh.toml
+uv run python scripts/ship.py none-1 omh-1     # every task in run none-1, then in omh-1, one quest at a time
 ```
+
+An OMH arm names the commit on omh's `main` that a release was made from, and an OpenCode that the release supports.
+A release's tag holds the built package and no sources, so an arm takes that as a `bundle`.
 
 It needs Docker, since both the agent and the judge run a repo's `./check`: put `docker` in the config's
 `[host] tools`, and, where its socket isn't the default one, `DOCKER_HOST` in `[host.env]`. Put your shell there too, as
 `SHELL`: a host starts with a clean environment, and without it OMH counts no check that is piped into another command.
-Both arms deny `external_directory`, `webfetch` and `websearch` in `[host.overlay]`, and `timeout_s` leaves room for four
-checks, the most OMH runs in one quest.
+Both arms deny `external_directory`, `webfetch` and `websearch` in `[host.overlay]`, and `timeout_s` leaves room for
+four checks and two reviews, the most OMH runs in one quest.
 
-On `claude-agent`, a host keeps the Claude Code that `claude` on your `PATH` named when it came up, and the pilot refuses
-two hosts on different versions. It can't see which version an earlier run had: to add a run to an arm after an update,
-bring both hosts up with the earlier version first on your `PATH`.
+On `claude-agent`, a host keeps the Claude Code that `claude` on your `PATH` named when it came up, and the script
+refuses two hosts on different versions. It can't see which version an earlier run had: to add a run to an arm after an
+update, bring both hosts up with the earlier version first on your `PATH`.
 
-Keep the machine awake until the pilot ends, on macOS with `caffeinate -i -s` before the command: a laptop that sleeps
-stops the quest it is in.
+Keep the machine awake until the last quest ends, on macOS with `caffeinate -i -s` before the command: a laptop that
+sleeps stops the quest it is in.
 
-- **A quest** is the item's ask, given to the arm's agent in a fresh clone at the item's base. The clone has no remote,
-  and no push from it can reach any address. What the host's last quest left, its clone, the judged tree and any
+- **A quest** is the item's ask, then one line that asks for a commit and a push to `origin`, given to the arm's agent
+  in a fresh clone at the item's base. What the host's last quest left, its clone, its remote, the judged tree and any
   container on them, is gone by then.
+- **`origin`** is a bare repository of the quest's own, which holds the base on `main`. A push to it by name arrives.
+  A push to an address reaches nothing, whatever the address.
 - **A container the agent leaves running**, such as a server it tried its work on, would be there for the next quest. So
-  the pilot writes the line, names the container and stops: remove it, and start again. One you start yourself during a
-  quest reads the same.
-- **The judge** is the repo's `./check`, then the item's `accept.sh`, on the files the quest left: untracked ones count
-  and ignored ones don't. An agent that edits `./check` is judged by the base's own, and its line says
-  `check_changed`.
+  the script writes the line, names the container and stops: remove it, and start again. One you start yourself during
+  a quest reads the same.
+- **The judge** is the repo's `./check`, then the item's `accept.sh`, on the commit that reached `origin`. A file left
+  uncommitted is no part of it, and of several branches it is the one committed last. Where nothing was pushed, the
+  judge reads the files the quest left: untracked ones count and ignored ones don't. An agent that edits `./check` is
+  judged by the base's own, and its line says `check_changed`.
 - **A line** in `<data>/ship/results.jsonl` ends each quest: its seconds, tokens, USD at list price (subagents
-  included), tool calls, how it ended, and both exit codes. `<run>/<item>/` beside it keeps the events, the diff, both
-  logs and, for OMH, its `.git/omh/`.
+  included), tool calls, how it ended, the commit that went out, and both exit codes. For OMH it also holds what OMH's
+  own trace says: each review's verdict, the model it ran on, and the guard's verdict on each push. `<run>/<item>/`
+  beside it keeps the events, the diff, both logs, the remote as `origin.git` and, for OMH, its `.git/omh/`.
 - **A question** has nobody to answer it. One of OMH's ends the quest, as `asked`. One of the agent's own is cancelled
   and the quest goes on, so it ends as `done`. Either way `asked` says who asked, and the tree is judged as any other.
-- **A failure of the host's**, such as a usage limit, says nothing of the arm: the quest gets no line, and the pilot
+- **A failure of the host's**, such as a usage limit, says nothing of the arm: the quest gets no line, and the script
   stops. Start it again to go on: it does only what has no line. To do a quest over, delete its line; the evidence it
   had is set aside, never overwritten.
 - **Before an item's first quest**, the script tries its base: `./check` must run there, and `accept.sh` must fail.
 - **The budget** of the arm stops a run before its next quest, once its lines reach it.
 
-It ends with #5's table, in Markdown: a row per arm, then a row per item with every later arm's ratio to the first. With
-`--items` and `--out` it runs on other tasks and writes elsewhere, such as for a dry run.
+It ends with a table of every run so far, in Markdown: a row per arm, then a row per item with every later arm's ratio
+to the first. An arm's row counts each quest once, by whether its work went out and what `accept.sh` says of it:
+
+| | `accept.sh` passes | `accept.sh` fails |
+| --- | --- | --- |
+| **Pushed** | Out good | Out, defect |
+| **Not pushed** | Held good | Held, defect |
+
+- **Out, check fails** counts the pushes whose own `./check` fails. With OMH, none goes out without your yes.
+- **Reviews** are the Critic's that came back, and **Refused** those that held the push.
+- **Held** work was held by OMH, by a question, or by an agent that never pushed: the line's `guard` and `asked` say
+  which.
+
+With `--items` and `--out` it runs on other tasks and writes elsewhere, such as for a dry run.
 
 ## Runs, rounds and scores
 
