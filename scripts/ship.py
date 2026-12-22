@@ -1,13 +1,14 @@
-"""The pilot (#4): the tasks of `corpus/tutorials/`, done by OMH v0 and by OpenCode alone, then a table of both (#5).
+"""The ship bench: the tasks of `corpus/tutorials/`, done by OMH and by OpenCode alone, then a table of both. It began
+as the pilot of #4 and #5.
 
-`uv run python scripts/pilot.py none-1 v0-1` does every task in run `none-1`, then in `v0-1`, one at a time. A run is
+`uv run python scripts/ship.py none-1 v0-1` does every task in run `none-1`, then in `v0-1`, one at a time. A run is
 `<arm>-<n>`, and runs on the host of that name, which `bench host up` made from a `quest` arm. Each quest starts from a
 fresh clone. Its final tree is judged here, by the repo's `./check` and then the task's hidden `accept.sh`, never by
-what the agent or OMH says of it. It ends as one line of `<data>/pilot/results.jsonl`, with its evidence in
+what the agent or OMH says of it. It ends as one line of `<data>/ship/results.jsonl`, with its evidence in
 `<run>/<item>/` beside it. A quest that has a line is not run again, and none finds what another left.
 
 A quest that fails for a reason of the host's, such as a usage limit, says nothing of its arm: it gets no line, and the
-pilot stops there.
+script stops there.
 """
 
 import argparse
@@ -35,7 +36,7 @@ from replay_bench.domain.host import agent_of
 from replay_bench.domain.model import Arm, HostRecord, OmhCommit, Price, Usage
 from replay_bench.domain.parse import FormatError, parse_event
 
-log = logging.getLogger("pilot")
+log = logging.getLogger("ship")
 
 TUTORIALS = Path(__file__).resolve().parents[1] / "corpus" / "tutorials"
 RUN = re.compile(r"(?P<arm>.+)-[0-9]+")
@@ -59,13 +60,13 @@ AGENT_CANCELLED = "the question was cancelled"
 """What it answers the agent's own `question` tool with. The agent then goes on without an answer."""
 
 
-class PilotError(Exception):
-    """Why the pilot stops: what it found, and what to do."""
+class ShipError(Exception):
+    """Why the script stops: what it found, and what to do."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Item:
-    """One task: what `item.toml` says that the pilot needs, and the folder that holds its `accept.sh`."""
+    """One task: what `item.toml` says that the script needs, and the folder that holds its `accept.sh`."""
 
     id: str
     repo: str
@@ -95,7 +96,7 @@ class Side:
     @property
     def desk(self) -> Path:
         """Where this host's clones and judged trees are made, emptied before each quest."""
-        return self.home.path / "work" / "pilot"
+        return self.home.path / "work" / "ship"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -135,14 +136,14 @@ class Line:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="pilot.py", description="Do the pilot's tasks, then print the table of #5.")
+    parser = argparse.ArgumentParser(prog="ship.py", description="Do each run's tasks, then print the runs' table.")
     parser.add_argument("runs", nargs="+", metavar="run", help="<arm>-<n>, such as none-1, in the order to run them")
     parser.add_argument("--items", type=Path, default=TUTORIALS, help="the folder of tasks; default: corpus/tutorials")
-    parser.add_argument("--out", type=Path, help="where the lines and the evidence go; default: <data>/pilot")
+    parser.add_argument("--out", type=Path, help="where the lines and the evidence go; default: <data>/ship")
     args = parser.parse_args(argv)
     if (loaded := load_config()) is None:
         return Exit.USAGE
-    out = args.out or loaded.data_root / "pilot"
+    out = args.out or loaded.data_root / "ship"
     try:
         items = read_items(args.items)
         sides = open_sides(loaded, list(dict.fromkeys(args.runs)))
@@ -153,7 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except UsageError as error:
         log.error("%s", error)
         return Exit.USAGE
-    except (PilotError, FormatError, host.HostError, proc.ProcError, OSError) as error:
+    except (ShipError, FormatError, host.HostError, proc.ProcError, OSError) as error:
         log.error("%s", error)
         return Exit.FOUND
     except KeyboardInterrupt:
@@ -162,7 +163,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     return Exit.OK
 
 
-# What a pilot rests on: its tasks, its arms and its lines
+# What a run rests on: its tasks, its arms and its lines
 
 
 def read_items(folder: Path) -> list[Item]:
@@ -213,7 +214,7 @@ def open_sides(loaded: config.Config, runs: Sequence[str]) -> dict[str, Side]:
             if getattr(first.arm, fact) != getattr(other.arm, fact):
                 raise UsageError(f"arms {first.arm.name} and {other.arm.name} differ in {fact}, not only in OMH")
         if first.claude != other.claude:
-            raise PilotError(
+            raise ShipError(
                 f"host {first.arm.name} runs Claude Code {first.claude} and host {other.arm.name} {other.claude}: "
                 "bring one up again with the other's first on your PATH"
             )
@@ -228,21 +229,21 @@ def open_side(loaded: config.Config, name: str) -> Side:
     except config.ConfigError as error:
         raise UsageError(str(error)) from error
     if arm.role != "quest" or arm.model is None:
-        raise UsageError(f"host {name} runs a {arm.role}'s arm, {record.arm}: the pilot needs a quest's")
+        raise UsageError(f"host {name} runs a {arm.role}'s arm, {record.arm}: this script needs a quest's")
     if run_rules.priced_as(arm.model) not in loaded.prices:
         raise UsageError(f"the config's [prices] hold no {run_rules.priced_as(arm.model)}")
     base, _ = host_base(loaded.host)
     served, problems = served_check(loaded, arm, home, record, base)
     if problems:
-        raise PilotError("\n".join(str(problem) for problem in problems))
+        raise ShipError("\n".join(str(problem) for problem in problems))
     if record.server is None or record.credential is None:
-        raise PilotError(f"host {name} is not up: bench host down {name} --purge, then bench host up {record.arm}")
+        raise ShipError(f"host {name} is not up: bench host down {name} --purge, then bench host up {record.arm}")
     env = home.env(loaded.host.env)
     containers(env)  # every check needs docker: better to fail here than after a quest
     try:
         secret = host.secret(home, record.credential)
     except credential.CredentialError as error:
-        raise PilotError(f"host {name}: {error}") from error
+        raise ShipError(f"host {name}: {error}") from error
     return Side(
         arm=arm,
         home=home,
@@ -265,7 +266,7 @@ def read_lines(out: Path) -> list[Line]:
     lines = [json.loads(text) for text in path.read_text(encoding="utf-8").splitlines() if text.strip()]
     for number, line in enumerate(lines, start=1):
         if line.keys() != names:
-            raise PilotError(f"{path}:{number}: its keys are not this script's: {', '.join(line.keys() ^ names)}")
+            raise ShipError(f"{path}:{number}: its keys are not this script's: {', '.join(line.keys() ^ names)}")
     return [Line(**line) for line in lines]
 
 
@@ -279,7 +280,7 @@ def attempt(prices: Mapping[str, Price], side: Side, run: str, item: Item, out: 
         return
     spent = sum(line.usd for line in lines if line.run == run)
     if spent >= side.arm.limits.budget_usd:
-        raise PilotError(f"{run} has spent ${spent:.2f}, its arm's budget: raise budget_usd to go on")
+        raise ShipError(f"{run} has spent ${spent:.2f}, its arm's budget: raise budget_usd to go on")
     evidence = fresh(out / run / item.id)
     if all(line.item != item.id for line in lines):
         prove(side, item, evidence)
@@ -290,7 +291,7 @@ def attempt(prices: Mapping[str, Price], side: Side, run: str, item: Item, out: 
         results.write(json.dumps(asdict(line)) + "\n")
     log.info("%s: %s %s in %.0fs: check %d, accept %d", run, item.id, line.ended, line.seconds, line.check, line.accept)
     if left := [name for id, (name, _) in containers(side.env).items() if id not in running]:
-        raise PilotError(
+        raise ShipError(
             f"{run}: {item.id} left {', '.join(left)} running, which the next quest would find: stop what it started "
             "with docker rm -f, then start again"
         )
@@ -316,7 +317,7 @@ def prove(side: Side, item: Item, evidence: Path) -> None:
     logs = evidence / "base"
     logs.mkdir()
     if judge(side, item, tree, logs)[1] == 0:
-        raise PilotError(f"{item.id}: accept.sh passes at the base, so it can tell nothing: see {logs}")
+        raise ShipError(f"{item.id}: accept.sh passes at the base, so it can tell nothing: see {logs}")
 
 
 def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidence: Path) -> Line:
@@ -339,9 +340,9 @@ def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidenc
         ended = "done"
     else:
         why = "; ".join(stream.errors) or streamed.stderr.strip()[-300:]
-        raise PilotError(f"{run}: {item.id} gets no line, since it exited {streamed.returncode}: {why}")
+        raise ShipError(f"{run}: {item.id} gets no line, since it exited {streamed.returncode}: {why}")
     if usage.output == 0:
-        raise PilotError(f"{run}: {item.id} ended with no token from the model: see {evidence / 'events.jsonl'}")
+        raise ShipError(f"{run}: {item.id} ended with no token from the model: see {evidence / 'events.jsonl'}")
     usd = sum(run_rules.list_cost(s.usage, price_of(prices, s.model or side.model, side.model)) for s in sessions)
     check, accept = judge(side, item, tree, evidence)
     return Line(
@@ -464,7 +465,7 @@ def containers(env: Mapping[str, str]) -> dict[str, tuple[str, str]]:
 def docker(env: Mapping[str, str], *args: str) -> str:
     done = proc.run(["docker", *args], timeout_s=DOCKER_TIMEOUT_S, env=env)
     if done.returncode != 0:
-        raise PilotError(f"docker {args[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+        raise ShipError(f"docker {args[0]} exited {done.returncode}: {done.stderr.strip()[-300:]}")
     return done.stdout
 
 
@@ -483,7 +484,7 @@ def clone(item: Item, path: Path) -> None:
 def final_tree(item: Item, work: Path, to: Path, diff: Path, secret: str | None) -> bool:
     """Write the files of `work` to `to`, committed or not, untracked ones included and ignored ones left out, and
     what changed since the base to `diff`. `to` gets the base's own `./check`. Returns whether the agent edited it."""
-    index = {"GIT_INDEX_FILE": str(work / ".git" / "pilot-index")}
+    index = {"GIT_INDEX_FILE": str(work / ".git" / "ship-index")}
     git(work, "read-tree", item.base, env=index)
     git(work, "add", "-A", env=index)
     tree = git(work, "write-tree", env=index).strip()
@@ -529,14 +530,14 @@ def judged(argv: Sequence[str], side: Side, tree: Path, path: Path) -> int:
         return TIMED_OUT
     path.write_text(done.stdout + done.stderr, encoding="utf-8")
     if done.returncode in CANNOT_RUN:
-        raise PilotError(f"{path.stem} could not run, which says nothing of the tree: see {path}")
+        raise ShipError(f"{path.stem} could not run, which says nothing of the tree: see {path}")
     return done.returncode
 
 
 def git(work: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
     done = proc.run(["git", "-C", str(work), *args], timeout_s=GIT_TIMEOUT_S, env={**GIT_ENV, **(env or {})})
     if done.returncode != 0:
-        raise PilotError(f"git {args[0]} in {work} exited {done.returncode}: {done.stderr.strip()[-300:]}")
+        raise ShipError(f"git {args[0]} in {work} exited {done.returncode}: {done.stderr.strip()[-300:]}")
     return done.stdout
 
 

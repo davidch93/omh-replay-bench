@@ -59,7 +59,7 @@ purpose, update the rule in the same commit.
   registry, plugin loader or base-class hierarchy: a new implementation is a new module plus one line in the `cli/`
   module that uses it, and a new command is a module under `cli/` plus one call to its `add` in `build_parser`.
 
-## The pilot (`scripts/pilot.py`)
+## The ship bench (`scripts/ship.py`)
 
 - **One file, outside the engine.** It calls the adapters and `cli/common.py`, and nothing under `src/` imports it. The
   ban on `subprocess` and `os.environ` holds there too. What the pilot shows to be worth keeping moves into `src/`.
