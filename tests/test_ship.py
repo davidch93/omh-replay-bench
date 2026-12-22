@@ -195,13 +195,14 @@ def test_a_commit_that_was_amended_before_the_push_is_kept_beside_the_one_that_w
 def test_omhs_reviews_and_its_verdict_on_each_push_are_read_from_its_trace(ready: Machine) -> None:
     start(ready, "v0")
     rows = [
-        {"kind": "review", "verdict": "fix", "blocking": 1, "model": "tier/first"},
-        {"kind": "ship", "command": "git push", "verdict": "refused", "rule": "review"},
+        {"v": 1, "kind": "review", "verdict": "fix", "blocking": 1, "model": "tier/first"},
+        {"v": 1, "kind": "ship", "command": "git push", "verdict": "refused", "rule": "review"},
         "not a row",
-        {"kind": "review", "verdict": "error"},
-        {"kind": "review", "verdict": "ship", "blocking": 0, "model": "tier/second"},
-        {"kind": "ship", "command": "git push", "verdict": "ok"},
-        {"kind": "receipt", "verdict": "none of the guard's"},
+        {"v": 1, "kind": "review", "verdict": "error"},
+        {"v": 1, "kind": "review", "verdict": "ship", "blocking": 0, "model": "tier/second"},
+        {"v": 1, "kind": "ship", "command": "git push", "verdict": "ok"},
+        {"v": 1, "kind": "receipt", "verdict": "none of the guard's"},
+        {"v": 2, "kind": "request", "verdict": "a row this script never reads, whatever its version"},
     ]
     trace = "".join(json.dumps(row) + "\n" for row in rows) + "{cut off\n"
     ready.fake(runs={"greet": HELLO | PUSHED | {"files": HELLO["files"] | {".git/omh/events.jsonl": trace}}})
@@ -211,6 +212,19 @@ def test_omhs_reviews_and_its_verdict_on_each_push_are_read_from_its_trace(ready
     (line,) = lines(ready)
     assert (line.reviews, line.critic) == (("fix", "error", "ship"), "tier/second")
     assert line.guard == ("refused:review", "ok")
+
+
+def test_a_trace_of_a_version_the_script_does_not_read_stops_it_with_no_line(
+    ready: Machine, caplog: pytest.LogCaptureFixture
+) -> None:
+    start(ready, "v0")
+    trace = json.dumps({"v": 2, "kind": "review", "verdict": "fix"}) + "\n"
+    ready.fake(runs={"greet": HELLO | PUSHED | {"files": HELLO["files"] | {".git/omh/events.jsonl": trace}}})
+
+    assert run(ready, "v0-1") == cli.Exit.FOUND
+
+    assert lines(ready) == []
+    assert "a review row of version 2, and this script reads version 1" in caplog.text
 
 
 def test_opencode_alone_has_no_review_and_no_verdict(up: Machine) -> None:

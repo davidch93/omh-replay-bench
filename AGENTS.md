@@ -65,7 +65,7 @@ purpose, update the rule in the same commit.
   ban on `subprocess` and `os.environ` holds there too. What it shows to be worth keeping moves into `src/`.
 - **Its own formats.** It reads `item.toml` and writes `results.jsonl` itself, with no `schema_version`: a line whose
   keys aren't the script's is refused. It reads OMH's trace as omh's `docs/reference/files.md` gives it, and skips a
-  row it can't read.
+  line that is no row. At a `review` or `ship` row of a version it doesn't know, it stops.
 - **Arms differ in OMH alone.** An OMH arm's commit doesn't move while its runs are compared: another commit is
   another arm.
 - **A quest finds nothing of another's**: no clone, remote, judged tree or running container. The dependency cache is
