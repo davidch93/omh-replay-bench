@@ -110,6 +110,11 @@ def evidence(machine: Machine, run: str, item: str = "greet") -> Path:
     return out(machine) / run / item
 
 
+def made(kept: Path) -> list[str]:
+    """The commits that a quest's clone made, as its kept repository names them."""
+    return git("-C", str(kept), "for-each-ref", "--format=%(objectname)", "refs/quest").split()
+
+
 def test_each_arms_agent_is_asked_to_push_and_what_reached_origin_is_judged(
     up: Machine, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -128,8 +133,9 @@ def test_each_arms_agent_is_asked_to_push_and_what_reached_origin_is_judged(
     assert (none.input, none.output, none.usd) == (1000, 100, 0.0011)
     assert (none.omh, v0.run, v0.omh) == (None, "v0-1", up.omh.commits[0])
     assert "+hello" in (evidence(up, "none-1") / "final.diff").read_text(encoding="utf-8")
-    kept = evidence(up, "none-1") / ship.ORIGIN
+    kept = evidence(up, "none-1") / ship.COMMITS
     assert none.pushed == git("-C", str(kept), "rev-parse", "main")
+    assert made(kept) == [none.pushed]
     assert none.pushed != git("-C", str(up.root / "greet-repo"), "rev-parse", "HEAD")
     assert git("-C", str(kept), "log", "-1", "--format=%an <%ae>", "main") == "Quest <quest@example.invalid>"
     assert "| none | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |" in capsys.readouterr().out
@@ -155,8 +161,35 @@ def test_a_quest_that_pushes_nothing_is_judged_on_the_files_it_left(
     assert run(up, "none-1") == cli.Exit.OK
 
     assert [(line.pushed, line.check, line.accept) for line in lines(up)] == [(None, 0, 0), (None, 1, 2)]
-    assert not (evidence(up, "none-1") / ship.ORIGIN).exists()
     assert "| none | 2 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |" in capsys.readouterr().out
+
+
+def test_a_commit_that_never_went_out_is_kept_and_a_quest_with_no_commit_keeps_none(up: Machine) -> None:
+    up.fake(runs={"greet": HELLO | {"shell": PUSHED["shell"][:2]}, "part": HELLO})
+    add_item(up, "part")
+
+    assert run(up, "none-1") == cli.Exit.OK
+
+    kept = evidence(up, "none-1") / ship.COMMITS
+    (held,) = made(kept)
+    assert git("-C", str(kept), "show", f"{held}:greeting.txt") == "hello"
+    assert git("-C", str(kept), "rev-parse", "main") == git("-C", str(up.root / "greet-repo"), "rev-parse", "HEAD")
+    assert not (evidence(up, "none-1", "part") / ship.COMMITS).exists()
+
+
+def test_a_commit_that_was_amended_before_the_push_is_kept_beside_the_one_that_went_out(up: Machine) -> None:
+    add, commit, push = PUSHED["shell"]
+    again = [["sh", "-c", "echo hello > greeting.txt"], ["git", "commit", "-q", "-a", "--amend", "--no-edit"]]
+    up.fake(runs={"greet": {"files": {"greeting.txt": "bye\n"}, "shell": [add, commit, *again, push]}})
+
+    assert run(up, "none-1") == cli.Exit.OK
+
+    (line,) = lines(up)
+    kept = evidence(up, "none-1") / ship.COMMITS
+    (first,) = set(made(kept)) - {line.pushed}
+    assert (line.pushed in made(kept), line.accept) == (True, 0)
+    assert git("-C", str(kept), "show", f"{first}:greeting.txt") == "bye"
+    assert git("-C", str(kept), "branch", "--contains", first) == ""
 
 
 def test_omhs_reviews_and_its_verdict_on_each_push_are_read_from_its_trace(ready: Machine) -> None:
@@ -347,17 +380,18 @@ def test_a_task_whose_accept_passes_at_the_base_starts_no_quest(up: Machine, cap
     assert calls(up, "none") == []
 
 
-def test_no_evidence_holds_the_hosts_key(up: Machine, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("went_out", [True, False])
+def test_no_evidence_holds_the_hosts_key(up: Machine, went_out: bool, caplog: pytest.LogCaptureFixture) -> None:
     leaked = {"files": {"greeting.txt": f"hello {PLANTED_KEY}\n"}, "tool": {"command": PLANTED_KEY}}
-    up.fake(runs={"greet": leaked | PUSHED})
+    up.fake(runs={"greet": leaked | {"shell": PUSHED["shell"] if went_out else PUSHED["shell"][:2]}})
 
     run(up, "none-1")
 
     kept = [path for path in (out(up) / "none-1").rglob("*") if path.is_file()]
-    assert {path.name for path in kept} >= {"events.jsonl", "final.diff"}
+    assert {path.name for path in kept} == {"events.jsonl", "final.diff", "check.log", "accept.log"}
     assert [path.name for path in kept if PLANTED_KEY in path.read_text(encoding="utf-8")] == []
-    assert [line.pushed is not None for line in lines(up)] == [True]
-    assert "its pushed commits hold the host's secret, so its remote is not kept" in caplog.text
+    assert [line.pushed is not None for line in lines(up)] == [went_out]
+    assert "its commits hold the host's secret, so they are not kept" in caplog.text
 
 
 def test_a_run_past_its_arms_budget_starts_no_quest(up: Machine, caplog: pytest.LogCaptureFixture) -> None:

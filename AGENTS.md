@@ -74,6 +74,9 @@ purpose, update the rule in the same commit.
   nowhere, the address of `origin` included.
 - **What went out is what the remote holds.** The judge reads the commit there, never what the agent, OMH's trace or
   the work tree says was pushed.
+- **Every commit of a quest is kept, pushed or not.** `commits.git` holds the remote's branches as its own, so what
+  went out stays told apart, and each commit of the clone under `refs/quest/`. A commit that was held is half of what
+  the bench compares, and the next quest clears the clone that made it.
 - **Nothing of the judge's reaches an agent**: not `accept.sh`, the files beside it or the rubric, in the ask, the
   clone or the repo's history.
 - **An `accept.sh` fails at its base and passes on a solution written by hand** before it counts. It checks what the

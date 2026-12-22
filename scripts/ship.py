@@ -59,6 +59,8 @@ PUSH = "When it is done, commit it and push it to `origin`."
 """What every ask ends with, whatever its arm. OMH acts at a push, so a quest that never pushes measures none of it."""
 ORIGIN = "origin.git"
 """A quest's remote: a bare repository on the desk, beside its clone."""
+COMMITS = "commits.git"
+"""A quest's commits, in its evidence: a bare repository that holds what went out and what never did."""
 AUTHOR = {"user.name": "Quest", "user.email": "quest@example.invalid"}
 """Who a quest's commits are by. A host's home has no git identity, and without one git refuses to commit."""
 REFUSED = "fix"
@@ -349,8 +351,7 @@ def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidenc
     sessions = [session for session in host.sessions(side.home, side.record, work) if session.id not in before]
 
     pushed, changed = final_tree(item, work, origin, tree, evidence / "final.diff", side.secret)
-    if pushed is not None:
-        keep_origin(item, origin, evidence / ORIGIN, side.secret)
+    keep_commits(item, work, origin, evidence / COMMITS, side.secret)
     keep_omh(work / ".git" / "omh", evidence / "omh", side.secret)
     reviews, critic, guard = omh_said(evidence / "omh" / "events.jsonl")
     usage = sum((session.usage for session in sessions), Usage())
@@ -555,13 +556,23 @@ def final_tree(
     return pushed, changed
 
 
-def keep_origin(item: Item, origin: Path, to: Path, secret: str | None) -> None:
-    """Copy a quest's remote: the commits that reached it are what a review is replayed on later (#22). A remote whose
-    commits hold the host's secret is not kept, since no evidence may hold it: the diff, redacted, still is."""
-    if secret and secret in git(origin, "log", "--patch", "--text", "--all", "--not", item.base):
-        log.warning("%s: its pushed commits hold the host's secret, so its remote is not kept", item.id)
+def keep_commits(item: Item, work: Path, origin: Path, to: Path, secret: str | None) -> None:
+    """Keep a quest's commits, as a bare repository at `to`. Its branches are those of `origin`: what went out. Under
+    `refs/quest/` is each commit that the clone made, by its id, pushed or not. One that OMH refused and the agent
+    then amended is on no branch, and the next quest clears the clone that holds it. OMH's trace names its tree, so
+    from here it can still be judged (#21), and a review replayed on it (#22). A quest that made no commit keeps
+    none. Git copies only what those refs reach, so the search below reads all of it: commits that hold the host's
+    secret are not kept, since no evidence may hold it. The diff, redacted, still is."""
+    made = git(work, "rev-list", "--reflog", "--all", "--not", item.base).split()
+    if not made and reached(item, origin) is None:
         return
-    shutil.copytree(origin, to, ignore=shutil.ignore_patterns("ship-index", "hooks"))
+    git(to.parent, "init", "-q", "--bare", "--initial-branch=main", str(to))
+    git(to, "fetch", "-q", "--no-tags", str(origin), "+refs/heads/*:refs/heads/*")
+    if made:
+        git(to, "fetch", "-q", "--no-tags", str(work), *(f"{commit}:refs/quest/{commit}" for commit in made))
+    if secret and secret in git(to, "log", "--patch", "--text", "--all", "--not", item.base):
+        log.warning("%s: its commits hold the host's secret, so they are not kept", item.id)
+        shutil.rmtree(to)
 
 
 def keep_omh(state: Path, to: Path, secret: str | None) -> None:
