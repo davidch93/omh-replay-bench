@@ -292,7 +292,11 @@ sleeps stops the quest it is in.
 - **A line** in `<data>/ship/results.jsonl` ends each quest: its seconds, tokens, USD at list price (subagents
   included), tool calls, how it ended, the commit that went out, and both exit codes. For OMH it also holds what OMH's
   own trace says: each review's verdict, the model it ran on, and the guard's verdict on each push. `<run>/<item>/`
-  beside it keeps the events, the diff, both logs, the remote as `origin.git` and, for OMH, its `.git/omh/`.
+  beside it keeps the events, the diff, both logs, the quest's commits as `commits.git` and, for OMH, its `.git/omh/`.
+- **`commits.git`** is a bare repository. Its branches are those of `origin`, so they are what went out. Under
+  `refs/quest/` is each commit that the clone made, by its id, pushed or not. A commit that OMH refused, and that the
+  agent then amended, is on no branch: OMH's trace names its tree in the `review` row, and `git read-tree <tree>` finds
+  it here. A quest that made no commit keeps none.
 - **A question** has nobody to answer it. One of OMH's ends the quest, as `asked`. One of the agent's own is cancelled
   and the quest goes on, so it ends as `done`. Either way `asked` says who asked, and the tree is judged as any other.
 - **A failure of the host's**, such as a usage limit, says nothing of the arm: the quest gets no line, and the script
