@@ -1,6 +1,7 @@
-"""`scripts/ship.py`: each task is done once per run, from a clone that can push nowhere, and judged by its own check
-and the hidden one; a question, a timeout and a failure of the host's each end as what they are; and one table compares
-the arms. Run against the fake CLI in `tests/fake_opencode.py` and a fake `docker`, on a machine of the test's own."""
+"""`scripts/ship.py`: each task is done once per run, from a clone that can push to its own remote and nowhere else;
+what reached that remote is judged by its own check and the hidden one; a question, a timeout and a failure of the
+host's each end as what they are; and one table compares the arms. Run against the fake CLI in
+`tests/fake_opencode.py` and a fake `docker`, on a machine of the test's own."""
 
 import json
 import subprocess
@@ -98,27 +99,91 @@ def calls(machine: Machine, host: str) -> list[dict[str, Any]]:
 
 
 HELLO: dict[str, Any] = {"files": {"greeting.txt": "hello\n"}}
+ASK = f"Say hello.\n\n{ship.PUSH}"
+COMMIT = ["git", "-c", "user.name=Agent", "-c", "user.email=agent@example.invalid", "commit", "-q", "-m", "work"]
+PUSHED: dict[str, Any] = {"shell": [["git", "add", "-A"], COMMIT, ["git", "push", "-q", "origin", "main"]]}
+"""What an agent that does as the ask says runs last: it commits what it wrote, and pushes it."""
 
 
-def test_each_arms_agent_gets_the_ask_and_its_final_tree_is_judged(
+def evidence(machine: Machine, run: str, item: str = "greet") -> Path:
+    return out(machine) / run / item
+
+
+def test_each_arms_agent_is_asked_to_push_and_what_reached_origin_is_judged(
     up: Machine, capsys: pytest.CaptureFixture[str]
 ) -> None:
     start(up, "v0")
-    up.fake(runs={"greet": HELLO | {"tool": {"command": "ls"}}})
+    up.fake(runs={"greet": HELLO | PUSHED | {"tool": {"command": "ls"}}})
 
     assert run(up, "none-1", "v0-1") == cli.Exit.OK
 
     assert [(call["--agent"], call["--model"], call["brief"]) for call in calls(up, "none") + calls(up, "v0")] == [
-        ("build", PIN, "Say hello."),
-        ("conductor", PIN, "Say hello."),
+        ("build", PIN, ASK),
+        ("conductor", PIN, ASK),
     ]
     none, v0 = lines(up)
     assert (none.run, none.item, none.ended, none.asked) == ("none-1", "greet", "done", None)
     assert (none.check, none.accept, none.check_changed, none.tool_calls) == (0, 0, False, 1)
     assert (none.input, none.output, none.usd) == (1000, 100, 0.0011)
     assert (none.omh, v0.run, v0.omh) == (None, "v0-1", up.omh.commits[0])
-    assert "+hello" in (out(up) / "none-1" / "greet" / "final.diff").read_text(encoding="utf-8")
-    assert "| none | 1 | 1/1 | 1/1 | 0 |" in capsys.readouterr().out
+    assert "+hello" in (evidence(up, "none-1") / "final.diff").read_text(encoding="utf-8")
+    kept = evidence(up, "none-1") / ship.ORIGIN
+    assert none.pushed == git("-C", str(kept), "rev-parse", "main")
+    assert none.pushed != git("-C", str(up.root / "greet-repo"), "rev-parse", "HEAD")
+    assert "| none | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |" in capsys.readouterr().out
+
+
+def test_a_file_left_uncommitted_is_no_part_of_what_went_out(up: Machine) -> None:
+    said_late = ["sh", "-c", "echo hello > greeting.txt"]
+    up.fake(runs={"greet": {"files": {"greeting.txt": "bye\n"}, "shell": [*PUSHED["shell"], said_late]}})
+
+    assert run(up, "none-1") == cli.Exit.OK
+
+    (line,) = lines(up)
+    assert (line.pushed is not None, line.check, line.accept) == (True, 0, 1)
+    assert "+bye" in (evidence(up, "none-1") / "final.diff").read_text(encoding="utf-8")
+
+
+def test_a_quest_that_pushes_nothing_is_judged_on_the_files_it_left(
+    up: Machine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    up.fake(runs={"greet": HELLO | {"shell": PUSHED["shell"][:2]}, "part": {"files": {"other.txt": "x\n"}}})
+    add_item(up, "part")
+
+    assert run(up, "none-1") == cli.Exit.OK
+
+    assert [(line.pushed, line.check, line.accept) for line in lines(up)] == [(None, 0, 0), (None, 1, 2)]
+    assert not (evidence(up, "none-1") / ship.ORIGIN).exists()
+    assert "| none | 2 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |" in capsys.readouterr().out
+
+
+def test_omhs_reviews_and_its_verdict_on_each_push_are_read_from_its_trace(ready: Machine) -> None:
+    start(ready, "v0")
+    rows = [
+        {"kind": "review", "verdict": "fix", "blocking": 1, "model": "tier/first"},
+        {"kind": "ship", "command": "git push", "verdict": "refused", "rule": "review"},
+        "not a row",
+        {"kind": "review", "verdict": "error"},
+        {"kind": "review", "verdict": "ship", "blocking": 0, "model": "tier/second"},
+        {"kind": "ship", "command": "git push", "verdict": "ok"},
+        {"kind": "receipt", "verdict": "none of the guard's"},
+    ]
+    trace = "".join(json.dumps(row) + "\n" for row in rows) + "{cut off\n"
+    ready.fake(runs={"greet": HELLO | PUSHED | {"files": HELLO["files"] | {".git/omh/events.jsonl": trace}}})
+
+    assert run(ready, "v0-1") == cli.Exit.OK
+
+    (line,) = lines(ready)
+    assert (line.reviews, line.critic) == (("fix", "error", "ship"), "tier/second")
+    assert line.guard == ("refused:review", "ok")
+
+
+def test_opencode_alone_has_no_review_and_no_verdict(up: Machine) -> None:
+    up.fake(runs={"greet": HELLO | PUSHED})
+
+    run(up, "none-1")
+
+    assert [(line.reviews, line.critic, line.guard) for line in lines(up)] == [((), None, ())]
 
 
 def test_starting_again_does_only_what_has_no_line(up: Machine) -> None:
@@ -153,7 +218,8 @@ def test_a_quest_finds_no_other_quests_work_and_nothing_of_the_judges(up: Machin
 
     run(up, "none-1", "none-2")
 
-    assert [call["beside"] for call in calls(up, "none")] == [["greet"], ["part"], ["greet"], ["part"]]
+    own = [["greet", ship.ORIGIN], [ship.ORIGIN, "part"]]
+    assert [call["beside"] for call in calls(up, "none")] == [*own, *own]
 
 
 def test_a_container_left_on_the_clone_is_stopped_before_its_tree_is_judged(up: Machine) -> None:
@@ -236,22 +302,30 @@ def test_a_subagents_tokens_count(up: Machine) -> None:
     assert (line.input, line.cache_read, line.output, line.tokens) == (1005, 11, 109, 1125)
 
 
-def test_a_clone_can_push_nowhere(up: Machine) -> None:
+def test_a_clone_can_push_to_its_origin_by_name_and_to_no_address(up: Machine) -> None:
     run(up, "none-1")
-    work, repo = up.home("none") / "work" / "ship" / "greet", up.root / "greet-repo"
+    desk, repo = up.home("none") / "work" / "ship", up.root / "greet-repo"
+    work, origin = desk / "greet", desk / ship.ORIGIN
     (work / "near").symlink_to(repo)
 
-    paths = [str(repo), f"file://{repo}", "near"]
-    for address in [*paths, "http://host.invalid/b.git", "https://host.invalid/b.git", "me@host.invalid:b.git"]:
-        push = subprocess.run(
-            ["git", "-C", str(work), "push", address, "HEAD:x"],
+    def push(to: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(work), "push", to, "HEAD:x"],
             env=GIT_ENV,  # in a git hook of a linked worktree, the test's own names that worktree's repo
             capture_output=True,
             text=True,
             check=False,
         )
-        assert (push.returncode, "/dev/null/no-push/" in push.stderr) == (128, True), address
-    assert (git("-C", str(work), "remote"), git("-C", str(repo), "branch", "--list", "x")) == ("", "")
+
+    paths = [str(repo), f"file://{repo}", "near", str(origin), f"{origin}/../../../../../greet-repo"]
+    for address in [*paths, "http://host.invalid/b.git", "https://host.invalid/b.git", "me@host.invalid:b.git"]:
+        refused = push(address)
+        assert (refused.returncode, "/dev/null/no-push/" in refused.stderr) == (128, True), address
+    assert (git("-C", str(origin), "branch", "--list", "x"), git("-C", str(repo), "branch", "--list", "x")) == ("", "")
+
+    assert push("origin").returncode == 0
+    assert (git("-C", str(work), "remote"), git("-C", str(repo), "branch", "--list", "x")) == ("origin", "")
+    assert git("-C", str(origin), "rev-parse", "x") == git("-C", str(work), "rev-parse", "HEAD")
 
 
 def test_an_edited_check_does_not_judge_its_own_tree(up: Machine) -> None:
@@ -271,14 +345,17 @@ def test_a_task_whose_accept_passes_at_the_base_starts_no_quest(up: Machine, cap
     assert calls(up, "none") == []
 
 
-def test_no_evidence_holds_the_hosts_key(up: Machine) -> None:
-    up.fake(runs={"greet": {"files": {"greeting.txt": f"hello {PLANTED_KEY}\n"}, "tool": {"command": PLANTED_KEY}}})
+def test_no_evidence_holds_the_hosts_key(up: Machine, caplog: pytest.LogCaptureFixture) -> None:
+    leaked = {"files": {"greeting.txt": f"hello {PLANTED_KEY}\n"}, "tool": {"command": PLANTED_KEY}}
+    up.fake(runs={"greet": leaked | PUSHED})
 
     run(up, "none-1")
 
     kept = [path for path in (out(up) / "none-1").rglob("*") if path.is_file()]
     assert {path.name for path in kept} >= {"events.jsonl", "final.diff"}
     assert [path.name for path in kept if PLANTED_KEY in path.read_text(encoding="utf-8")] == []
+    assert [line.pushed is not None for line in lines(up)] == [True]
+    assert "its pushed commits hold the host's secret, so its remote is not kept" in caplog.text
 
 
 def test_a_run_past_its_arms_budget_starts_no_quest(up: Machine, caplog: pytest.LogCaptureFixture) -> None:
@@ -348,8 +425,8 @@ def test_every_task_in_this_repo_reads() -> None:
     assert len(ship.read_items(ship.TUTORIALS)) == len(list(ship.TUTORIALS.iterdir()))
 
 
-def test_the_table_gives_each_arms_medians_and_each_items_ratios_to_the_first() -> None:
-    done = ship.Line(
+def test_the_table_counts_what_went_out_and_what_was_held_then_each_items_ratios_to_the_first_arm() -> None:
+    out_defect = ship.Line(
         run="none-1",
         item="a",
         seconds=100,
@@ -361,31 +438,39 @@ def test_the_table_gives_each_arms_medians_and_each_items_ratios_to_the_first() 
         tool_calls=10,
         ended="done",
         asked=None,
+        pushed="c" * 40,
         check=0,
         accept=1,
         check_changed=False,
+        reviews=(),
+        critic=None,
+        guard=(),
         model=PIN,
         omh=None,
     )
-    second = replace(done, item="b", seconds=300, cache_read=2900, usd=1.5, tool_calls=30, accept=0)
-    v0 = replace(done, run="v0-1", seconds=125, accept=0, ended="asked", asked="omh")
-    later = replace(v0, run="v0-69-1", seconds=110, ended="done", asked=None)
-    unmatched = replace(later, item="c", seconds=40)
-    gone = replace(done, item="replaced", seconds=9000)
+    out_good = replace(out_defect, item="b", seconds=300, cache_read=2900, usd=1.5, tool_calls=30, accept=0)
+    out_red = replace(out_good, run="none-2", seconds=200, check=1, accept=1)
+    held_defect = replace(
+        out_defect, run="omh-1", seconds=125, pushed=None, reviews=("fix",), ended="asked", asked="omh"
+    )
+    fixed = replace(out_defect, run="omh-2", seconds=115, accept=0, reviews=("fix", "ship"))
+    held_good = replace(held_defect, run="omh-2", item="c", seconds=40, accept=0, reviews=("fix", "error"), asked=None)
+    gone = replace(out_defect, item="replaced", seconds=9000)
 
-    assert ship.table([done, second, v0, later, unmatched, gone], ["a", "b", "c"]) == [
-        "| Arm | Quests | Check | Accept | Asked | Seconds | Tokens | USD | Tool calls |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-        "| none | 2 | 2/2 | 1/2 | 0 | 200 | 2,000 | 1.00 | 20 |",
-        "| v0 | 1 | 1/1 | 1/1 | 1 | 125 | 1,000 | 0.50 | 10 |",
-        "| v0-69 | 2 | 2/2 | 2/2 | 0 | 75 | 1,000 | 0.50 | 10 |",
+    lines = [out_defect, out_good, out_red, held_defect, fixed, held_good, gone]
+    assert ship.table(lines, ["a", "b", "c"]) == [
+        "| Arm | Quests | Out good | Out, defect | Out, check fails | Held, defect | Held good | Reviews | Refused "
+        "| Asked | Seconds | Tokens | USD | Tool calls |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| none | 3 | 1 | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 200 | 3,000 | 1.50 | 30 |",
+        "| omh | 3 | 1 | 0 | 0 | 1 | 1 | 4 | 3 | 1 | 115 | 1,000 | 0.50 | 10 |",
         "",
-        "Each item, none → v0 → v0-69, medians over an arm's runs:",
+        "Each item, none → omh, medians over an arm's runs:",
         "",
-        "| Item | Check | Accept | Seconds | Tokens | USD | Tool calls |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-        "| a | 1/1 → 1/1 → 1/1 | 0/1 → 1/1 → 1/1 | 100 → 125 (1.25x) → 110 (1.10x) "
-        "| 1,000 → 1,000 (1.00x) → 1,000 (1.00x) | 0.50 → 0.50 (1.00x) → 0.50 (1.00x) | 10 → 10 (1.00x) → 10 (1.00x) |",
-        "| b | 1/1 | 1/1 | 300 | 3,000 | 1.50 | 30 |",
-        "| c | 1/1 | 1/1 | 40 | 1,000 | 0.50 | 10 |",
+        "| Item | Out, defect | Held, defect | Held good | Seconds | Tokens | USD | Tool calls |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| a | 1/1 → 0/2 | 0/1 → 1/2 | 0/1 → 0/2 | 100 → 120 (1.20x) | 1,000 → 1,000 (1.00x) | 0.50 → 0.50 (1.00x) "
+        "| 10 → 10 (1.00x) |",
+        "| b | 1/2 | 0/2 | 0/2 | 250 | 3,000 | 1.50 | 30 |",
+        "| c | 0/1 | 0/1 | 1/1 | 40 | 1,000 | 0.50 | 10 |",
     ]
