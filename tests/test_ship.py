@@ -100,9 +100,10 @@ def calls(machine: Machine, host: str) -> list[dict[str, Any]]:
 
 HELLO: dict[str, Any] = {"files": {"greeting.txt": "hello\n"}}
 ASK = f"Say hello.\n\n{ship.PUSH}"
-COMMIT = ["git", "-c", "user.name=Agent", "-c", "user.email=agent@example.invalid", "commit", "-q", "-m", "work"]
+COMMIT = ["git", "commit", "-q", "-m", "work"]
 PUSHED: dict[str, Any] = {"shell": [["git", "add", "-A"], COMMIT, ["git", "push", "-q", "origin", "main"]]}
-"""What an agent that does as the ask says runs last: it commits what it wrote, and pushes it."""
+"""What an agent that does as the ask says runs last: it commits what it wrote, and pushes it. It names no author:
+a host's home has none, and the clone's own is what lets the commit through."""
 
 
 def evidence(machine: Machine, run: str, item: str = "greet") -> Path:
@@ -130,6 +131,7 @@ def test_each_arms_agent_is_asked_to_push_and_what_reached_origin_is_judged(
     kept = evidence(up, "none-1") / ship.ORIGIN
     assert none.pushed == git("-C", str(kept), "rev-parse", "main")
     assert none.pushed != git("-C", str(up.root / "greet-repo"), "rev-parse", "HEAD")
+    assert git("-C", str(kept), "log", "-1", "--format=%an <%ae>", "main") == "Quest <quest@example.invalid>"
     assert "| none | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |" in capsys.readouterr().out
 
 

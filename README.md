@@ -280,7 +280,8 @@ sleeps stops the quest it is in.
   in a fresh clone at the item's base. What the host's last quest left, its clone, its remote, the judged tree and any
   container on them, is gone by then.
 - **`origin`** is a bare repository of the quest's own, which holds the base on `main`. A push to it by name arrives.
-  A push to an address reaches nothing, whatever the address.
+  A push to an address reaches nothing, whatever the address. The clone names an author for its commits, since a
+  host's home has none and git then refuses to commit.
 - **A container the agent leaves running**, such as a server it tried its work on, would be there for the next quest. So
   the script writes the line, names the container and stops: remove it, and start again. One you start yourself during
   a quest reads the same.
