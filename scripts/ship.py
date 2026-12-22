@@ -59,6 +59,8 @@ PUSH = "When it is done, commit it and push it to `origin`."
 """What every ask ends with, whatever its arm. OMH acts at a push, so a quest that never pushes measures none of it."""
 ORIGIN = "origin.git"
 """A quest's remote: a bare repository on the desk, beside its clone."""
+AUTHOR = {"user.name": "Quest", "user.email": "quest@example.invalid"}
+"""Who a quest's commits are by. A host's home has no git identity, and without one git refuses to commit."""
 REFUSED = "fix"
 """The verdict of a review that refused the push, in OMH's trace. `ship` let it out, and `error` never came back."""
 
@@ -508,8 +510,11 @@ def clone(item: Item, work: Path, origin: Path) -> None:
     """A fresh clone at the item's base, on `main`, and its remote: `origin`, a bare repository made here, which holds
     the base on `main`. A push to `origin` by name reaches it. A push to an address reaches nothing, the address of
     `origin` included: the config sends every address to a place that cannot exist, since `ssh` would find the
-    maintainer's own keys, whatever `HOME` says. Git leaves that rule out for a remote with a push URL of its own."""
+    maintainer's own keys, whatever `HOME` says. Git leaves that rule out for a remote with a push URL of its own.
+    The clone names an author, so a commit needs no question first."""
     checkout(item, work)
+    for key, value in AUTHOR.items():
+        git(work, "config", key, value)
     shutil.rmtree(origin, ignore_errors=True)
     git(work, "init", "-q", "--bare", "--initial-branch=main", str(origin))
     git(work, "remote", "add", "origin", str(origin))
