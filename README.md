@@ -266,6 +266,8 @@ A release's tag holds the built package and no sources, so an arm takes that as 
 It needs Docker, since both the agent and the judge run a repo's `./check`: put `docker` in the config's
 `[host] tools`, and, where its socket isn't the default one, `DOCKER_HOST` in `[host.env]`. Put your shell there too, as
 `SHELL`: a host starts with a clean environment, and without it OMH counts no check that is piped into another command.
+And put `GIT_ALLOW_PROTOCOL = "file"` there: what keeps a quest's push off the network is its clone's config, which an
+agent can change, and with this variable git itself reaches nothing but a path on the machine.
 Both arms deny `external_directory`, `webfetch` and `websearch` in `[host.overlay]`, and `timeout_s` leaves room for
 four checks and two reviews, the most OMH runs in one quest.
 
