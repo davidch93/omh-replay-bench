@@ -71,7 +71,8 @@ purpose, update the rule in the same commit.
 - **A quest finds nothing of another's**: no clone, remote, judged tree or running container. The dependency cache is
   the one thing they share.
 - **A push reaches the quest's own remote and nothing else.** Only `origin`, by name, takes one. Every address goes
-  nowhere, the address of `origin` included.
+  nowhere, the address of `origin` included. That rule is the clone's config, so a remote that an agent gives a push
+  URL of its own gets past it. `GIT_ALLOW_PROTOCOL = "file"` in `[host.env]` closes that: git then reaches no network.
 - **What went out is what the remote holds.** The judge reads the commit there, never what the agent, OMH's trace or
   the work tree says was pushed.
 - **Every commit of a quest is kept, pushed or not.** `commits.git` holds the remote's branches as its own, so what
