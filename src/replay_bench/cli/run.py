@@ -143,7 +143,7 @@ def _prepare_run(loaded: config.Config, args: argparse.Namespace) -> _Prepared:
     try:
         arm = config.load_arm(args.arm)
         if arm.role == "quest":
-            raise UsageError(f"{args.arm}: a quest does a task, and this replays reviews: run scripts/pilot.py")
+            raise UsageError(f"{args.arm}: a quest does a task, and this replays reviews: run scripts/ship.py")
         arm_sha256 = hashlib.sha256(args.arm.read_bytes()).hexdigest()
         name = args.host or arm.name
         home = host_home(loaded, name)

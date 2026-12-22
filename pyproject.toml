@@ -46,7 +46,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "PTH", "RUF", "TID251"]
 "os.path.expanduser".msg = "take a typed path from config.py"
 
 [tool.ruff.lint.isort]
-known-local-folder = ["support", "pilot"]  # under tests/ and scripts/, which pytest and pyrefly search
+known-local-folder = ["support", "ship"]  # under tests/ and scripts/, which pytest and pyrefly search
 
 [tool.ruff.lint.per-file-ignores]
 "src/replay_bench/config.py" = ["TID251"]

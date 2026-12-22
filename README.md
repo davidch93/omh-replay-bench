@@ -3,7 +3,7 @@
 Replays OMH's judging roles on frozen inputs and scores what they find against the maintainer's own later fixes. It
 replays a plain `reviewer` and OMH's `critic`, on arms that each pin a commit of OMH v0 or run OpenCode alone, and
 every step is one command: host up, run, match, score, compare, host down. A script beside it,
-[`scripts/pilot.py`](scripts/pilot.py), has OMH v0 and OpenCode alone do whole tasks (see
+[`scripts/ship.py`](scripts/ship.py), has OMH v0 and OpenCode alone do whole tasks (see
 [Running the pilot](#running-the-pilot)). The engine as it last ran against OMH 4.13, with its oracle and its kit
 imports, is tagged `v4-replay`.
 
@@ -60,7 +60,7 @@ OMH:
 - **A critic's commit.** A `critic` arm names an omh commit, which its host stages but doesn't load: the commit's
   `bun run critic-brief` prints each brief, and nothing else of OMH runs.
 - **A quest's agent.** A `quest` arm does a task instead of reviewing one, with the agent a user talks to: OMH's
-  `conductor`, or OpenCode's own `build` where the arm has no `[omh]`. Only `scripts/pilot.py` runs one.
+  `conductor`, or OpenCode's own `build` where the arm has no `[omh]`. Only `scripts/ship.py` runs one.
 - **A bundle.** `bundle = "<path>"`, a built OMH bundle, kept for omh#32's artifact.
 
 An arm runs on a scratch OpenCode host of its own, under the hosts root (by default
@@ -256,7 +256,7 @@ and its arms are `quest` arms that differ in `[omh]` alone, each up on the host 
 ```sh
 uv run bench host up <data>/arms/none.toml
 uv run bench host up <data>/arms/v0.toml
-uv run python scripts/pilot.py none-1 v0-1     # every task in run none-1, then in v0-1, one quest at a time
+uv run python scripts/ship.py none-1 v0-1     # every task in run none-1, then in v0-1, one quest at a time
 ```
 
 It needs Docker, since both the agent and the judge run a repo's `./check`: put `docker` in the config's
@@ -281,7 +281,7 @@ stops the quest it is in.
 - **The judge** is the repo's `./check`, then the item's `accept.sh`, on the files the quest left: untracked ones count
   and ignored ones don't. An agent that edits `./check` is judged by the base's own, and its line says
   `check_changed`.
-- **A line** in `<data>/pilot/results.jsonl` ends each quest: its seconds, tokens, USD at list price (subagents
+- **A line** in `<data>/ship/results.jsonl` ends each quest: its seconds, tokens, USD at list price (subagents
   included), tool calls, how it ended, and both exit codes. `<run>/<item>/` beside it keeps the events, the diff, both
   logs and, for OMH, its `.git/omh/`.
 - **A question** has nobody to answer it. One of OMH's ends the quest, as `asked`. One of the agent's own is cancelled

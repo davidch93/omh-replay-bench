@@ -1,4 +1,4 @@
-"""`scripts/pilot.py`: each task is done once per run, from a clone that can push nowhere, and judged by its own check
+"""`scripts/ship.py`: each task is done once per run, from a clone that can push nowhere, and judged by its own check
 and the hidden one; a question, a timeout and a failure of the host's each end as what they are; and one table compares
 the arms. Run against the fake CLI in `tests/fake_opencode.py` and a fake `docker`, on a machine of the test's own."""
 
@@ -14,11 +14,11 @@ import pytest
 from replay_bench import cli
 from replay_bench.adapters import proc
 
-import pilot
+import ship
 from support import CLAUDE_PIN, GIT_ENV, PIN, PLANTED_KEY, Machine, bench, fakes, git, install_claude, write_json
 
 IMAGE = "example@sha256:" + "0" * 64
-HOST_QUESTION = f"{pilot.HOST_CANCELLED} this run cannot answer: The check still fails"
+HOST_QUESTION = f"{ship.HOST_CANCELLED} this run cannot answer: The check still fails"
 DOCKER = """#!/bin/sh
 # `docker run --rm -v <tree>:/work -w /work -v <item>:/accept:ro …`, with no container. The running ones, which
 # `docker ps` lists and `docker rm -f <id>` stops, are the lines of `docker.ps` beside it.
@@ -77,15 +77,15 @@ def add_item(machine: Machine, name: str, accept: str = "grep -q hello greeting.
 
 
 def run(machine: Machine, *runs: str) -> int:
-    return pilot.main([*runs, "--items", str(machine.root / "items")])
+    return ship.main([*runs, "--items", str(machine.root / "items")])
 
 
-def lines(machine: Machine) -> list[pilot.Line]:
-    return pilot.read_lines(out(machine))
+def lines(machine: Machine) -> list[ship.Line]:
+    return ship.read_lines(out(machine))
 
 
 def out(machine: Machine) -> Path:
-    return machine.root / "data" / "pilot"
+    return machine.root / "data" / "ship"
 
 
 def calls(machine: Machine, host: str) -> list[dict[str, Any]]:
@@ -158,7 +158,7 @@ def test_a_quest_finds_no_other_quests_work_and_nothing_of_the_judges(up: Machin
 
 def test_a_container_left_on_the_clone_is_stopped_before_its_tree_is_judged(up: Machine) -> None:
     running = up.home("none") / "bin" / "docker.ps"
-    left = {str(running): f"c1 busy {up.home('none')}/work/pilot/part\n"}
+    left = {str(running): f"c1 busy {up.home('none')}/work/ship/part\n"}
     up.fake(runs={"greet": HELLO, "part": {"files": {"greeting.txt": "hello\n"} | left}})
     add_item(up, "part", accept=f"grep -q hello greeting.txt && ! test -s '{running}'")
 
@@ -167,7 +167,7 @@ def test_a_container_left_on_the_clone_is_stopped_before_its_tree_is_judged(up: 
     assert [(line.item, line.accept) for line in lines(up)] == [("greet", 0), ("part", 0)]
 
 
-def test_a_quest_that_leaves_a_server_running_keeps_its_line_and_stops_the_pilot(
+def test_a_quest_that_leaves_a_server_running_keeps_its_line_and_stops_the_script(
     up: Machine, caplog: pytest.LogCaptureFixture
 ) -> None:
     running = up.home("none") / "bin" / "docker.ps"
@@ -193,7 +193,7 @@ def test_a_question_of_omhs_ends_the_quest_as_asked_and_its_tree_is_judged(ready
 
 
 def test_a_question_of_the_agents_is_noted_though_its_quest_goes_on(up: Machine) -> None:
-    up.fake(runs={"greet": HELLO | {"question": f"This run is not interactive, so {pilot.AGENT_CANCELLED}."}})
+    up.fake(runs={"greet": HELLO | {"question": f"This run is not interactive, so {ship.AGENT_CANCELLED}."}})
 
     assert run(up, "none-1") == cli.Exit.OK
 
@@ -211,7 +211,7 @@ def test_a_quest_out_of_time_is_judged_and_its_session_stopped(up: Machine) -> N
     assert (up.home("none") / "state" / "fake-interrupts").read_text(encoding="utf-8") == "ses_greet\n"
 
 
-def test_a_failure_of_the_hosts_stops_the_pilot_and_costs_the_arm_nothing(
+def test_a_failure_of_the_hosts_stops_the_script_and_costs_the_arm_nothing(
     up: Machine, caplog: pytest.LogCaptureFixture
 ) -> None:
     add_item(up, "part")
@@ -238,7 +238,7 @@ def test_a_subagents_tokens_count(up: Machine) -> None:
 
 def test_a_clone_can_push_nowhere(up: Machine) -> None:
     run(up, "none-1")
-    work, repo = up.home("none") / "work" / "pilot" / "greet", up.root / "greet-repo"
+    work, repo = up.home("none") / "work" / "ship" / "greet", up.root / "greet-repo"
     (work / "near").symlink_to(repo)
 
     paths = [str(repo), f"file://{repo}", "near"]
@@ -334,7 +334,7 @@ def test_a_run_not_named_for_an_arm_is_refused(ready: Machine, caplog: pytest.Lo
         ('depth = "direct"\n', "", "its keys must be"),
     ],
 )
-def test_a_task_the_pilot_cannot_trust_is_refused(
+def test_a_task_the_script_cannot_trust_is_refused(
     ready: Machine, old: str, new: str, says: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     path = ready.root / "items" / "greet" / "item.toml"
@@ -345,11 +345,11 @@ def test_a_task_the_pilot_cannot_trust_is_refused(
 
 
 def test_every_task_in_this_repo_reads() -> None:
-    assert len(pilot.read_items(pilot.TUTORIALS)) == len(list(pilot.TUTORIALS.iterdir()))
+    assert len(ship.read_items(ship.TUTORIALS)) == len(list(ship.TUTORIALS.iterdir()))
 
 
 def test_the_table_gives_each_arms_medians_and_each_items_ratios_to_the_first() -> None:
-    done = pilot.Line(
+    done = ship.Line(
         run="none-1",
         item="a",
         seconds=100,
@@ -373,7 +373,7 @@ def test_the_table_gives_each_arms_medians_and_each_items_ratios_to_the_first() 
     unmatched = replace(later, item="c", seconds=40)
     gone = replace(done, item="replaced", seconds=9000)
 
-    assert pilot.table([done, second, v0, later, unmatched, gone], ["a", "b", "c"]) == [
+    assert ship.table([done, second, v0, later, unmatched, gone], ["a", "b", "c"]) == [
         "| Arm | Quests | Check | Accept | Asked | Seconds | Tokens | USD | Tool calls |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         "| none | 2 | 2/2 | 1/2 | 0 | 200 | 2,000 | 1.00 | 20 |",
