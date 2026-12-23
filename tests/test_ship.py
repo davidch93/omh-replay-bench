@@ -132,6 +132,7 @@ def test_each_arms_agent_is_asked_to_push_and_what_reached_origin_is_judged(
     assert (none.check, none.accept, none.check_changed, none.tool_calls) == (0, 0, False, 1)
     assert (none.input, none.output, none.usd) == (1000, 100, 0.0011)
     assert (none.omh, v0.run, v0.omh) == (None, "v0-1", up.omh.commits[0])
+    assert (none.reviews, none.critic, none.guard) == ((), None, ())
     assert "+hello" in (evidence(up, "none-1") / "final.diff").read_text(encoding="utf-8")
     kept = evidence(up, "none-1") / ship.COMMITS
     assert none.pushed == git("-C", str(kept), "rev-parse", "main")
@@ -229,12 +230,20 @@ def test_a_trace_of_a_version_the_script_does_not_read_stops_it_with_no_line(
     assert "a review row of version 2, and this script reads version 1" in caplog.text
 
 
-def test_opencode_alone_has_no_review_and_no_verdict(up: Machine) -> None:
-    up.fake(runs={"greet": HELLO | PUSHED})
+def test_an_arm_on_a_bundle_names_it_in_its_lines(ready: Machine) -> None:
+    built = ready.root / "built"
+    built.mkdir()
+    (built / "index.js").write_text("export default {};\n", encoding="utf-8")
+    arm = ready.root / "v0.toml"
+    commit, bundle = f'commit = "{ready.omh.commits[0]}"', f"bundle = {json.dumps(str(built))}"
+    arm.write_text(arm.read_text(encoding="utf-8").replace(commit, bundle), encoding="utf-8")
+    start(ready, "v0")
+    ready.fake(runs={"greet": HELLO})
 
-    run(up, "none-1")
+    assert run(ready, "v0-1") == cli.Exit.OK
 
-    assert [(line.reviews, line.critic, line.guard) for line in lines(up)] == [((), None, ())]
+    served = json.loads((ready.home("v0") / "host.json").read_text(encoding="utf-8"))["omh"]
+    assert [line.omh for line in lines(ready)] == [served["tree_hash"]]
 
 
 def test_starting_again_does_only_what_has_no_line(up: Machine) -> None:

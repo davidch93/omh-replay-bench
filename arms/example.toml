@@ -59,11 +59,11 @@ opencode = "2.6.1"
 #   commit = "<sha>"  a commit of omh, in full: all 40 hex digits, never a short id or a branch. The host stages its
 #                     tree from the local clone the config's [host] omh_repo names, with git archive, so the clone's
 #                     work tree never reaches a host, then installs its locked dependencies with bun.
-#   bundle = "<path>"  a built OMH bundle's directory, for omh#32's artifact. A relative path is read from this file's
-#                     directory, and `~` is expanded.
+#   bundle = "<path>"  a built OMH package's directory, such as a release's tag, unpacked. A relative path is read from
+#                     this file's directory, and `~` is expanded.
 # A critic needs `commit`, and takes neither `bundle` nor options: its host stages the commit to print the briefs, and
 # loads no plugin.
-# This one is the commit that v0.2.0 was made from. A release's tag holds the built package, which is a `bundle`.
+# This one is the commit that v0.2.0 was made from. Its tag holds the built package alone, so that is a `bundle`.
 commit = "f9b16b8396041c93a2e19a64a5dc0695506d7346"
 
 # Optional: OMH's plugin options, passed as the host's plugin entry passes them. Give two arms you compare the same

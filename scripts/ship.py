@@ -34,7 +34,7 @@ from replay_bench.cli.common import Exit, UsageError, host_base, host_home, load
 from replay_bench.domain import run as run_rules
 from replay_bench.domain.blinding import REDACTED
 from replay_bench.domain.host import agent_of
-from replay_bench.domain.model import Arm, HostRecord, OmhCommit, Price, Usage
+from replay_bench.domain.model import Arm, HostBundle, HostRecord, OmhCommit, Price, Usage
 from replay_bench.domain.parse import FormatError, parse_event
 
 log = logging.getLogger("ship")
@@ -112,6 +112,14 @@ class Side:
     def desk(self) -> Path:
         """Where this host's clones and judged trees are made, emptied before each quest."""
         return self.home.path / "work" / "ship"
+
+    @property
+    def omh(self) -> str | None:
+        """The OMH that this host serves: its commit, or its bundle's hash. None for OpenCode alone."""
+        match self.record.omh:
+            case OmhCommit(commit=served) | HostBundle(tree_hash=served):
+                return served
+        return None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -392,7 +400,7 @@ def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidenc
         critic=critic,
         guard=guard,
         model=side.model,
-        omh=side.arm.omh.commit if isinstance(side.arm.omh, OmhCommit) else None,
+        omh=side.omh,
     )
 
 
