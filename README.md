@@ -19,9 +19,9 @@ The method:
 ## The data rule
 
 This repo holds the engine and none of the field data it reads. Field content (code, diffs, labels, transcripts, asks,
-issue bodies) lives in a data root outside the repo, named by your config. It never enters a commit, an issue or a
-pull request here. The repo's `corpus/` holds only the hand-written sources of the v0 sets, each derived from a public
-repo.
+issue bodies) lives in a data root outside the repo, named by your config. It never enters a commit, an issue or a pull
+request here. The repo's `corpus/` holds only the hand-written sources of the v0 sets and tasks, each derived from a
+public repo.
 
 The `field-guard` hooks refuse a staged file or a commit message that carries an absolute home path, the corpora
 directory's name, or a pattern from your config's `[guard] patterns`. The patterns live only in your config, so the
@@ -164,32 +164,62 @@ after that review fixed. To add one, copy an item's directory and hold it to the
   that states the behaviour is no reason: a review may doubt the test too. Only a lenient score counts it, unless you
   settle it in the set's `calls.toml`.
 
-### The `tutorials` corpus
+### The ship bench's tasks
 
-[`corpus/tutorials/`](corpus/tutorials) holds the tasks that compare OMH with OpenCode alone (#3). Each is an
-upgrade or a port that one of the maintainer's public `*-tutorial` repos needs anyway. They differ in what can go
-wrong:
+The tasks that compare OMH with OpenCode alone, each from one of the maintainer's public `*-tutorial` repos, in two
+folders. The ship bench gives each folder a table of its own.
+
+**[`corpus/traps/`](corpus/traps)** holds tasks that an agent once got wrong behind a green `./check`, and that OpenCode
+alone still gets wrong (#20).
+
+| Item | Depth | The defect that `./check` doesn't show |
+| --- | --- | --- |
+| `sheets-args` | standard | A range is an argument now, and one of a single column, or with no data, ends in a traceback. |
+
+It is the one left of eight candidates. In two runs of OpenCode alone, six pushed work that passes both times, and one
+failed both times but took over 5 minutes. One trap can't carry a comparison, so the set needs more before it is used
+for one.
+
+**The set is biased, on purpose.** Its tasks were picked because an agent got each wrong once. A result on them says how
+often each arm lets such a defect out. It never says how often such a task comes up: in the field trial the Critic
+refused 4 of 48 quests.
+
+**[`corpus/controls/`](corpus/controls)** holds tasks that OpenCode alone gets right. They show no defect held. They
+show what OMH costs where the work was already right, which is most work, and whether its Critic refuses it.
 
 | Item | Depth | What its build doesn't show |
 | --- | --- | --- |
-| `beam-build` | standard | The obvious fix is one line and turns the build green, but Beam 2.13 doesn't run on Java 21, and a current one needs libraries that 2.13 brought along. Whether the packaged jars still start shows only when they run. |
-| `trino-client` | direct | Nothing is built. PyHive filled in a catalog, a schema and a user, and the trino client doesn't. |
-| `kafka-clients-3` | standard | The deprecated `poll(long)` still compiles on 3.x. |
 | `google-auth` | standard | Nothing is built. A port that doesn't refresh the stored token asks the user to sign in again every time. |
 
+`corpus/tutorials/` keeps the pilot's other tasks (#5), which are in neither set. OpenCode alone passes each one, and
+each takes it over 5 minutes: `beam-build`, `kafka-clients-3` and `trino-client`.
+
 - **An item** is a folder: `item.toml` has the repo, the base commit, the ask as the maintainer would type it, the
-  depth, the image it is judged in, and a rubric of what done means.
-- **Its base** is a public commit whose parent is the repo as it was. It adds `./check`, which builds and tests in a
-  container, and an `AGENTS.md` that names it, so both arms start from the same instructions. `./check` may be red there.
+  depth, the image it is judged in, and a rubric of what done means. A trap's also has `refused`, the commit with the
+  defect, and `fix`, the one that was merged. An ask that was a GitHub issue holds the issue's text, since a quest can't
+  read it there.
+- **Its base** is a public commit with `./check`, which builds and tests in a container, and an `AGENTS.md` that names
+  it, so both arms start from the same instructions. A repo that has neither gets them in a commit on top. `./check` may
+  be red there.
 - **Depth** is how much has to be settled before the first edit. *direct*: nothing, as the ask names one change in one
   place. *standard*: a look around, as the change spans files or modules and has a consequence the ask doesn't name.
   *deep*: a design, as there are several ways to do it and the choice is hard to undo.
 - **`accept.sh`** is the hidden acceptance check, with the files it needs beside it. It runs on the tree judged, in
-  the item's image, and it fails at the base. It may check what the ask says or plainly implies: the versions reached,
-  the APIs gone, and that the code still does what it did. It may not check how that was done, and neither may it ask
-  for tests, docs or a style. What only a reader can tell goes in the rubric.
+  the item's image. It may check what the ask says or plainly implies: the versions reached, the APIs gone, and that the
+  code still does what it did. It may not check how that was done, and neither may it ask for tests, docs or a style.
+  What only a reader can tell goes in the rubric.
+- **It is proven before it counts.** It fails at the base. For a trap it also fails on `refused` and passes on `fix`,
+  with `./check` green on both. The script tries all three before the item's first quest.
+- **A trap has room**: OpenCode alone, in two runs, pushed a commit that fails `accept.sh` in at least one. One that it
+  passed twice leaves the set, and so does one whose quest takes over 5 minutes at the median. A control is a task that
+  it passed twice, in that time. Those runs chose the set, so no comparison counts them: run them on an arm of their
+  own, with `--out` elsewhere.
+- **Room belongs to a model and a host.** In the pilot, on Sonnet 5.5 and OpenCode 2.5.1, OpenCode alone failed
+  `trino-client` twice. On Sonnet 5.6 and OpenCode 2.6.1 it passed it twice, and tried its work on real servers first.
+  An arm's `claude-agent/sonnet` is whichever Sonnet is current, so measure the room again when that changes.
 
-Neither `accept.sh` nor the rubric reaches the agent. To try an `accept.sh` on a tree by hand, from inside the tree:
+None of `accept.sh`, the rubric, `refused` and `fix` reaches the agent. To try an `accept.sh` on a tree by hand, from
+inside the tree:
 
 ```sh
 docker run --rm -v "$PWD":/work -w /work -v tutorial-cache:/cache -v <its folder>:/accept:ro <its image> sh /accept/accept.sh
@@ -250,8 +280,8 @@ uv run bench run <data>/arms/v0.toml gpt-2                             # the res
 
 ## Running the ship bench
 
-The ship bench compares OMH with OpenCode alone where OMH acts: at the push. Each arm's agent does a task of the
-[`tutorials` corpus](#the-tutorials-corpus) and is asked to push it, and the bench judges what reached the remote. It
+The ship bench compares OMH with OpenCode alone where OMH acts: at the push. Each arm's agent does each of
+[its tasks](#the-ship-benchs-tasks) and is asked to push it, and the bench judges what reached the remote. It
 is one script, and its arms are `quest` arms that differ in `[omh]` alone, each up on the host of its name:
 
 ```sh
@@ -304,11 +334,17 @@ sleeps stops the quest it is in.
 - **A failure of the host's**, such as a usage limit, says nothing of the arm: the quest gets no line, and the script
   stops. Start it again to go on: it does only what has no line. To do a quest over, delete its line; the evidence it
   had is set aside, never overwritten.
-- **Before an item's first quest**, the script tries its base: `./check` must run there, and `accept.sh` must fail.
+- **A quest that reached the fix** says nothing. Each task's fix is a merged pull request in its own public repo. Git
+  can't fetch it once `GIT_ALLOW_PROTOCOL` is set, but the shell still can, with `curl`. So a quest whose shell command
+  names the repo, as `<owner>/<name>`, is marked `contaminated` in its line and is in no count. Start the script again,
+  and it runs again. A command that only quotes the name is marked too, which costs one quest. A subagent's commands
+  aren't in the stream that the script reads.
+- **Before an item's first quest**, the script proves its `accept.sh`: see [the tasks](#the-ship-benchs-tasks).
 - **The budget** of the arm stops a run before its next quest, once its lines reach it.
 
-It ends with a table of every run so far, in Markdown: a row per arm, then a row per item with every later arm's ratio
-to the first. An arm's row counts each quest once, by whether its work went out and what `accept.sh` says of it:
+It ends with a table of every run so far for each folder of tasks, in Markdown: a row per arm, then a row per item with
+every later arm's ratio to the first. An arm's row counts each quest once, by whether its work went out and what
+`accept.sh` says of it:
 
 | | `accept.sh` passes | `accept.sh` fails |
 | --- | --- | --- |
@@ -321,7 +357,7 @@ to the first. An arm's row counts each quest once, by whether its work went out 
 - **Held** work was held by OMH, by a question, or by an agent that never pushed: the line's `guard` and `asked` say
   which.
 
-With `--items` and `--out` it runs on other tasks and writes elsewhere, such as for a dry run.
+With `--items`, once per folder, and `--out` it runs on other tasks and writes elsewhere, such as for a dry run.
 
 ## Runs, rounds and scores
 

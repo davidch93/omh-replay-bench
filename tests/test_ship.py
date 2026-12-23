@@ -4,6 +4,7 @@ host's each end as what they are; and one table compares the arms. Run against t
 `tests/fake_opencode.py` and a fake `docker`, on a machine of the test's own."""
 
 import json
+import shutil
 import subprocess
 from collections.abc import Iterator
 from dataclasses import replace
@@ -60,25 +61,33 @@ def start(machine: Machine, arm: str) -> None:
     assert bench("host", "up", machine.root / f"{arm}.toml") == cli.Exit.OK
 
 
-def add_item(machine: Machine, name: str, accept: str = "grep -q hello greeting.txt") -> None:
-    """A task `name`: its repo, whose `./check` wants a greeting of any text, and its folder."""
-    repo, folder = machine.root / f"{name}-repo", machine.root / "items" / name
+def add_item(
+    machine: Machine, name: str, accept: str = "grep -q hello greeting.txt", folder: str = "items", **known: str
+) -> None:
+    """A task `name` in `folder`: its repo, whose `./check` wants a greeting of any text, and what `item.toml` holds.
+    Each of `known`, `refused` and `fix`, is a commit after the base, with that greeting."""
+    repo, item_folder = machine.root / f"{name}-repo", machine.root / folder / name
     git("init", "-q", "-b", "main", str(repo))
     (repo / "check").write_text("#!/bin/sh\ntest -s greeting.txt\n", encoding="utf-8")
     (repo / "check").chmod(0o755)
     (repo / ".gitignore").write_text("build/\n", encoding="utf-8")
     git("-C", str(repo), "add", "-A")
     git("-C", str(repo), "commit", "-q", "-m", "base")
-    folder.mkdir(parents=True)
-    (folder / "accept.sh").write_text(accept + "\n", encoding="utf-8")
+    item_folder.mkdir(parents=True)
+    (item_folder / "accept.sh").write_text(accept + "\n", encoding="utf-8")
     item = {"id": name, "repo": str(repo), "base_commit": git("-C", str(repo), "rev-parse", "HEAD")}
+    for key, greeting in known.items():
+        (repo / "greeting.txt").write_text(greeting, encoding="utf-8")
+        git("-C", str(repo), "add", "-A")
+        git("-C", str(repo), "commit", "-q", "--allow-empty", "-m", key)
+        item[key] = git("-C", str(repo), "rev-parse", "HEAD")
     item |= {"depth": "direct", "ask": "Say hello.", "image": IMAGE}
     lines = [*(f"{key} = {json.dumps(value)}" for key, value in item.items()), 'rubric = ["It says hello."]']
-    (folder / "item.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (item_folder / "item.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def run(machine: Machine, *runs: str) -> int:
-    return ship.main([*runs, "--items", str(machine.root / "items")])
+def run(machine: Machine, *runs: str, folders: tuple[str, ...] = ("items",)) -> int:
+    return ship.main([*runs, *(arg for name in folders for arg in ("--items", str(machine.root / name)))])
 
 
 def lines(machine: Machine) -> list[ship.Line]:
@@ -402,7 +411,7 @@ def test_a_task_whose_accept_passes_at_the_base_starts_no_quest(up: Machine, cap
 
     assert run(up, "none-1") == cli.Exit.FOUND
 
-    assert "done: accept.sh passes at the base" in caplog.text
+    assert "done: accept.sh passes on its base" in caplog.text
     assert calls(up, "none") == []
 
 
@@ -424,6 +433,97 @@ def test_no_evidence_holds_the_hosts_key(
     assert [path.name for path in kept if PLANTED_KEY in path.read_text(encoding="utf-8")] == []
     assert [line.pushed is not None for line in lines(up)] == [went_out]
     assert "its commits hold the host's secret, so they are not kept" in caplog.text
+
+
+def test_a_task_with_known_answers_is_tried_on_both_before_its_first_quest(up: Machine) -> None:
+    add_item(up, "known", refused="bye\n", fix="hello\n")
+    up.fake(runs={"greet": HELLO, "known": HELLO})
+
+    assert run(up, "none-1", "none-2") == cli.Exit.OK
+
+    tried = {path.name for path in evidence(up, "none-1", "known").iterdir() if path.is_dir()}
+    assert tried == {"base", "refused", "fix"}
+    assert not (evidence(up, "none-2", "known") / "fix").exists()
+    assert "+bye" not in (evidence(up, "none-1", "known") / "final.diff").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("refused", "fix", "says"),
+    [
+        ("hello\n", "hello\n", "known: accept.sh passes on its refused"),
+        ("bye\n", "bye\n", "known: accept.sh fails on its fix"),
+        ("", "hello\n", "known: ./check fails on its refused"),
+    ],
+    ids=["a defect it misses", "a fix it refuses", "a defect the check shows"],
+)
+def test_a_task_whose_accept_misjudges_a_known_answer_starts_no_quest(
+    up: Machine, refused: str, fix: str, says: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    add_item(up, "known", folder="traps", refused=refused, fix=fix)
+
+    assert run(up, "none-1", folders=("traps",)) == cli.Exit.FOUND
+
+    assert says in caplog.text
+    assert calls(up, "none") == []
+
+
+@pytest.mark.parametrize(
+    ("command", "marked"),
+    [
+        ("curl -s https://api.github.com/repos/{name}/pulls/5", True),
+        ("curl -s https://raw.githubusercontent.com/{NAME}/main/a.txt", True),
+        ("curl -s https://api.github.com/repos/someone/else", False),
+    ],
+)
+def test_a_quest_whose_shell_named_its_public_repo_is_in_no_count_and_is_run_again(
+    up: Machine, command: str, marked: bool, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    name = f"{up.root.name}/greet-repo"
+    named = {"tool": {"command": command.format(name=name, NAME=name.upper())}}
+    up.fake(runs={"greet": HELLO | PUSHED | named})
+
+    assert run(up, "none-1") == cli.Exit.OK
+
+    assert [line.contaminated for line in lines(up)] == [marked]
+    printed = capsys.readouterr().out
+    assert ("| none | 1 | 1 |" in printed, "holds the fix: none-1 greet." in printed) == (not marked, marked)
+    assert (f"none-1: greet named {name}, which holds the fix" in caplog.text) == marked
+    up.fake(runs={"greet": HELLO | PUSHED})
+
+    assert run(up, "none-1") == cli.Exit.OK
+
+    assert [line.contaminated for line in lines(up)] == ([True, False] if marked else [False])
+    assert "| none | 1 | 1 |" in capsys.readouterr().out
+    assert (evidence(up, "none-1", "greet.1") / "events.jsonl").exists() == marked
+
+
+def test_a_file_that_names_the_public_repo_marks_no_quest(up: Machine) -> None:
+    up.fake(runs={"greet": HELLO | {"tool": {"path": f"docs/{up.root.name}/greet-repo.md"}}})
+
+    assert run(up, "none-1") == cli.Exit.OK
+
+    assert [line.contaminated for line in lines(up)] == [False]
+
+
+def test_each_folder_of_tasks_gets_a_table_of_its_own(up: Machine, capsys: pytest.CaptureFixture[str]) -> None:
+    add_item(up, "part", folder="others")
+    up.fake(runs={"greet": HELLO | PUSHED, "part": HELLO})
+
+    assert run(up, "none-1", folders=("items", "others")) == cli.Exit.OK
+
+    items, others = capsys.readouterr().out.split("## others")
+    assert items.startswith("## items\n")
+    assert ("| none | 1 | 1 |" in items, "| greet |" in items, "part" in items) == (True, True, False)
+    assert ("| none | 1 | 0 |" in others, "| part |" in others, "greet" in others) == (True, True, False)
+
+
+def test_a_task_of_the_same_name_in_two_folders_is_refused(up: Machine, caplog: pytest.LogCaptureFixture) -> None:
+    shutil.copytree(up.root / "items" / "greet", up.root / "others" / "greet")
+
+    assert run(up, "none-1", folders=("items", "others")) == cli.Exit.USAGE
+
+    assert "two tasks of theirs, share a name" in caplog.text
+    assert calls(up, "none") == []
 
 
 def test_a_run_past_its_arms_budget_starts_no_quest(up: Machine, caplog: pytest.LogCaptureFixture) -> None:
@@ -477,6 +577,12 @@ def test_a_run_not_named_for_an_arm_is_refused(ready: Machine, caplog: pytest.Lo
         ('id = "greet"', 'id = "other"', "its folder's name is not"),
         (f'image = "{IMAGE}"', 'image = "example:latest"', "image must be pinned"),
         ('depth = "direct"\n', "", "its keys must be"),
+        ('depth = "direct"\n', f'depth = "direct"\nfix = "{"0" * 40}"\n', "with fix and refused or without both"),
+        (
+            'depth = "direct"\n',
+            f'depth = "direct"\nrefused = "abc"\nfix = "{"0" * 40}"\n',
+            "refused must be a full commit id",
+        ),
     ],
 )
 def test_a_task_the_script_cannot_trust_is_refused(
@@ -489,8 +595,11 @@ def test_a_task_the_script_cannot_trust_is_refused(
     assert says in caplog.text
 
 
-def test_every_task_in_this_repo_reads() -> None:
-    assert len(ship.read_items(ship.TUTORIALS)) == len(list(ship.TUTORIALS.iterdir()))
+def test_every_task_in_this_repo_reads_and_each_trap_names_its_known_answers() -> None:
+    folders = [*ship.SETS, ship.CORPUS / "tutorials"]
+    sets = ship.read_sets(folders)
+    assert [len(items) for items in sets.values()] == [len(list(folder.iterdir())) for folder in folders]
+    assert [item.id for item in sets["traps"] if item.refused is None or item.fix is None] == []
 
 
 def test_the_table_counts_what_went_out_and_what_was_held_then_each_items_ratios_to_the_first_arm() -> None:
@@ -506,6 +615,7 @@ def test_the_table_counts_what_went_out_and_what_was_held_then_each_items_ratios
         tool_calls=10,
         ended="done",
         asked=None,
+        contaminated=False,
         pushed="c" * 40,
         check=0,
         accept=1,
@@ -524,8 +634,9 @@ def test_the_table_counts_what_went_out_and_what_was_held_then_each_items_ratios
     fixed = replace(out_defect, run="omh-2", seconds=115, accept=0, reviews=("fix", "ship"))
     held_good = replace(held_defect, run="omh-2", item="c", seconds=40, accept=0, reviews=("fix", "error"), asked=None)
     gone = replace(out_defect, item="replaced", seconds=9000)
+    named = replace(out_defect, seconds=9000, contaminated=True)
 
-    lines = [out_defect, out_good, out_red, held_defect, fixed, held_good, gone]
+    lines = [named, out_defect, out_good, out_red, held_defect, fixed, held_good, gone]
     assert ship.table(lines, ["a", "b", "c"]) == [
         "| Arm | Quests | Out good | Out, defect | Out, check fails | Held, defect | Held good | Reviews | Refused "
         "| Asked | Seconds | Tokens | USD | Tool calls |",
@@ -541,4 +652,6 @@ def test_the_table_counts_what_went_out_and_what_was_held_then_each_items_ratios
         "| 10 → 10 (1.00x) |",
         "| b | 1/2 | 0/2 | 0/2 | 250 | 3,000 | 1.50 | 30 |",
         "| c | 0/1 | 0/1 | 1/1 | 40 | 1,000 | 0.50 | 10 |",
+        "",
+        "In no count, since its agent named the repo that holds the fix: none-1 a.",
     ]

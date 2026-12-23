@@ -1,5 +1,5 @@
-"""The ship bench (#19): the tasks of `corpus/tutorials/`, done by OMH and by OpenCode alone and pushed, then a table of
-what went out.
+"""The ship bench (#19): the tasks of `corpus/traps/` and `corpus/controls/`, done by OMH and by OpenCode alone and
+pushed, then a table of what went out for each folder.
 
 `uv run python scripts/ship.py none-1 v0-1` does every task in run `none-1`, then in `v0-1`, one at a time. A run is
 `<arm>-<n>`, and runs on the host of that name, which `bench host up` made from a `quest` arm. Each quest starts from a
@@ -39,10 +39,14 @@ from replay_bench.domain.parse import FormatError, parse_event
 
 log = logging.getLogger("ship")
 
-TUTORIALS = Path(__file__).resolve().parents[1] / "corpus" / "tutorials"
+CORPUS = Path(__file__).resolve().parents[1] / "corpus"
+SETS = (CORPUS / "traps", CORPUS / "controls")
+"""The folders of tasks that a run does. Each gets a table of its own."""
 RUN = re.compile(r"(?P<arm>.+)-[0-9]+")
 IMAGE = re.compile(r"\S+@sha256:[0-9a-f]{64}")
 ITEM_KEYS = {"id", "repo", "base_commit", "depth", "ask", "image", "rubric"}
+PROOF_KEYS = {"refused", "fix"}
+"""The keys of a task whose answers are known, both or neither: the commit that a review refused, and the one merged."""
 
 GIT_TIMEOUT_S = 300.0
 DOCKER_TIMEOUT_S = 60.0
@@ -89,6 +93,15 @@ class Item:
     ask: str
     image: str
     folder: Path
+    refused: str | None
+    """A commit that a review refused for a defect behind a green `./check`. `accept.sh` fails there."""
+    fix: str | None
+    """The commit that was merged in its place. `accept.sh` passes there."""
+
+    @property
+    def public_name(self) -> str:
+        """`<owner>/<name>`, which every address of its repo on the web holds."""
+        return "/".join(self.repo.rsplit("/", 2)[-2:])
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -142,6 +155,9 @@ class Line:
     """`done`, `timeout`, or `asked` where a question ended it."""
     asked: str | None
     """Who asked a question that nobody could answer: `omh`, `opencode`, or `agent`, whose quest then goes on."""
+    contaminated: bool
+    """Whether a shell command of the agent's named the item's public repo, which holds the fix. Such a quest is in no
+    count, and runs again."""
     pushed: str | None
     """The commit that reached `origin`, whose tree is the one judged. None where nothing went out: the files that
     the quest left are judged then."""
@@ -170,19 +186,23 @@ class Line:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ship.py", description="Do each run's tasks, then print the runs' table.")
     parser.add_argument("runs", nargs="+", metavar="run", help="<arm>-<n>, such as none-1, in the order to run them")
-    parser.add_argument("--items", type=Path, default=TUTORIALS, help="the folder of tasks; default: corpus/tutorials")
+    parser.add_argument(
+        "--items", type=Path, action="append", help="a folder of tasks, again for another; default: the corpus's sets"
+    )
     parser.add_argument("--out", type=Path, help="where the lines and the evidence go; default: <data>/ship")
     args = parser.parse_args(argv)
     if (loaded := load_config()) is None:
         return Exit.USAGE
     out = args.out or loaded.data_root / "ship"
     try:
-        items = read_items(args.items)
+        sets = read_sets(args.items or SETS)
         sides = open_sides(loaded, list(dict.fromkeys(args.runs)))
         for run, side in sides.items():
-            for item in items:
+            for item in (item for items in sets.values() for item in items):
                 attempt(loaded.prices, side, run, item, out)
-        print("\n".join(table(read_lines(out), [item.id for item in items])))
+        lines = read_lines(out)
+        for name, items in sets.items():
+            print("\n".join([f"## {name}", "", *table(lines, [item.id for item in items]), ""]))
     except UsageError as error:
         log.error("%s", error)
         return Exit.USAGE
@@ -198,6 +218,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 # What a run rests on: its tasks, its arms and its lines
 
 
+def read_sets(folders: Sequence[Path]) -> dict[str, list[Item]]:
+    """The tasks of each folder, by its name. An id names a task in every line, so no two may share one."""
+    sets = {folder.resolve().name: read_items(folder) for folder in folders}
+    ids = [item.id for items in sets.values() for item in items]
+    if len(sets) < len(folders) or len(set(ids)) < len(ids):
+        raise UsageError(f"{', '.join(map(str, folders))}: two folders, or two tasks of theirs, share a name")
+    return sets
+
+
 def read_items(folder: Path) -> list[Item]:
     """Every task of `folder`, by id."""
     found = [read_item(path) for path in sorted(folder.glob("*/item.toml"))]
@@ -211,12 +240,14 @@ def read_item(path: Path) -> Item:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise UsageError(f"{path}: {error}") from error
-    if data.keys() != ITEM_KEYS:
-        raise UsageError(f"{path}: its keys must be {', '.join(sorted(ITEM_KEYS))}")
+    if data.keys() not in (ITEM_KEYS, ITEM_KEYS | PROOF_KEYS):
+        proof = " and ".join(sorted(PROOF_KEYS))
+        raise UsageError(f"{path}: its keys must be {', '.join(sorted(ITEM_KEYS))}, with {proof} or without both")
     if data["id"] != path.parent.name:
         raise UsageError(f"{path}: its id is {data['id']!r}, and its folder's name is not")
-    if not OBJECT_ID.fullmatch(data["base_commit"]):
-        raise UsageError(f"{path}: base_commit must be a full commit id")
+    for key in ("base_commit", *sorted(PROOF_KEYS & data.keys())):
+        if not OBJECT_ID.fullmatch(data[key]):
+            raise UsageError(f"{path}: {key} must be a full commit id")
     if not IMAGE.fullmatch(data["image"]):
         raise UsageError(f"{path}: image must be pinned, as <name>@sha256:<digest>")
     if not (path.parent / "accept.sh").is_file():
@@ -228,6 +259,8 @@ def read_item(path: Path) -> Item:
         ask=data["ask"],
         image=data["image"],
         folder=path.parent.resolve(),
+        refused=data.get("refused"),
+        fix=data.get("fix"),
     )
 
 
@@ -306,9 +339,10 @@ def read_lines(out: Path) -> list[Line]:
 
 
 def attempt(prices: Mapping[str, Price], side: Side, run: str, item: Item, out: Path) -> None:
-    """Do `item` in `run`, judge it and write its line, unless it has one or the run has spent its budget."""
+    """Do `item` in `run`, judge it and write its line, unless it has one that counts or the run has spent its
+    budget."""
     lines = read_lines(out)
-    if any((line.run, line.item) == (run, item.id) for line in lines):
+    if any((line.run, line.item) == (run, item.id) and not line.contaminated for line in lines):
         return
     spent = sum(line.usd for line in lines if line.run == run)
     if spent >= side.arm.limits.budget_usd:
@@ -322,6 +356,8 @@ def attempt(prices: Mapping[str, Price], side: Side, run: str, item: Item, out: 
     with (out / "results.jsonl").open("a", encoding="utf-8") as results:
         results.write(json.dumps(asdict(line)) + "\n")
     log.info("%s: %s %s in %.0fs: check %d, accept %d", run, item.id, line.ended, line.seconds, line.check, line.accept)
+    if line.contaminated:
+        log.warning("%s: %s named %s, which holds the fix: start again to redo it", run, item.id, item.public_name)
     if left := [name for id, (name, _) in containers(side.env).items() if id not in running]:
         raise ShipError(
             f"{run}: {item.id} left {', '.join(left)} running, which the next quest would find: stop what it started "
@@ -341,15 +377,23 @@ def fresh(evidence: Path) -> Path:
 
 
 def prove(side: Side, item: Item, evidence: Path) -> None:
-    """Before a task's first quest: its base exists, its `./check` runs there, whatever it says, and its `accept.sh`
-    fails there."""
-    log.info("%s: trying its check and its accept.sh at the base", item.id)
-    tree = side.desk / "judged"
-    checkout(item, tree)
-    logs = evidence / "base"
-    logs.mkdir()
-    if judge(side, item, tree, logs)[1] == 0:
-        raise ShipError(f"{item.id}: accept.sh passes at the base, so it can tell nothing: see {logs}")
+    """Before a task's first quest: its `./check` runs at its base, whatever it says, and its `accept.sh` tells a defect
+    from the work the ask wants. It fails at the base. Where the item names them, it also fails on the commit that was
+    refused and passes on the fix, and `./check` passes on both: a defect that the check shows is no trap."""
+    known = {"base": (item.base, False), "refused": (item.refused, False), "fix": (item.fix, True)}
+    for name, (commit, passes) in known.items():
+        if commit is None:
+            continue
+        log.info("%s: trying its check and its accept.sh on its %s", item.id, name)
+        tree, logs = side.desk / "judged", evidence / name
+        checkout(item.repo, commit, tree)
+        logs.mkdir()
+        check, accept = judge(side, item, tree, logs)
+        if (accept == 0) != passes:
+            says = "passes" if accept == 0 else "fails"
+            raise ShipError(f"{item.id}: accept.sh {says} on its {name}, so it can tell nothing: see {logs}")
+        if name != "base" and check != 0:
+            raise ShipError(f"{item.id}: ./check fails on its {name}, where it has to be green: see {logs}")
 
 
 def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidence: Path) -> Line:
@@ -358,7 +402,7 @@ def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidenc
     clone(item, work, origin)
     before = {session.id for session in host.sessions(side.home, side.record, work)}
     ask = f"{item.ask}\n\n{PUSH}"
-    stream, streamed, seconds = run_ask(side, f"{run}/{item.id}", ask, work, evidence / "events.jsonl")
+    stream, streamed, seconds = run_ask(side, f"{run}/{item.id}", item, ask, work, evidence / "events.jsonl")
     sessions = [session for session in host.sessions(side.home, side.record, work) if session.id not in before]
 
     pushed, changed = final_tree(item, work, origin, tree, evidence / "final.diff", side.secret)
@@ -392,6 +436,7 @@ def quest(prices: Mapping[str, Price], side: Side, run: str, item: Item, evidenc
         tool_calls=stream.tool_calls,
         ended=ended,
         asked=asked,
+        contaminated=stream.contaminated,
         pushed=pushed,
         check=check,
         accept=accept,
@@ -420,10 +465,13 @@ class Stream:
     events: TextIO
     secret: str | None
     path: Path
+    public_name: str
+    """The item's repo on the web, which no command of the agent's may name."""
     session: str | None = None
     tool_calls: int = 0
     asked_agent: bool = False
     asked_host: bool = False
+    contaminated: bool = False
     errors: tuple[str, ...] = ()
 
     def line(self, text: str) -> None:
@@ -440,14 +488,18 @@ class Stream:
         if event.tool is not None:
             self.tool_calls += 1
             self.asked_agent |= event.tool.name == "question" and AGENT_CANCELLED in event.tool.output
+            named = self.public_name.casefold() in event.tool.reads.casefold()  # a host such as GitHub ignores case
+            self.contaminated |= event.tool.name == "shell" and named
 
 
-def run_ask(side: Side, title: str, ask: str, work: Path, path: Path) -> tuple[Stream, proc.Streamed, float]:
+def run_ask(
+    side: Side, title: str, item: Item, ask: str, work: Path, path: Path
+) -> tuple[Stream, proc.Streamed, float]:
     """Give `ask` to the arm's agent in `work`, until it ends or runs out of time. Returns its stream, how its process
     ended and the seconds it took. However this ends, no session or container of it goes on writing to `work`."""
     streamed: proc.Streamed | None = None
     with path.open("w", encoding="utf-8") as events:
-        stream = Stream(events=events, secret=side.secret, path=path)
+        stream = Stream(events=events, secret=side.secret, path=path, public_name=item.public_name)
         started = time.monotonic()
         try:
             streamed = opencode.run(
@@ -508,13 +560,13 @@ def docker(env: Mapping[str, str], *args: str) -> str:
     return done.stdout
 
 
-def checkout(item: Item, path: Path) -> None:
-    """The item's base in a fresh repository at `path`, on `main`. Nothing in it names where the base came from."""
+def checkout(repo: str, commit: str, path: Path) -> None:
+    """`commit` of `repo` in a fresh repository at `path`, on `main`. Nothing in it names where the commit came from."""
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     git(path, "init", "-q")
-    git(path, "fetch", "-q", "--no-tags", item.repo, item.base)
-    git(path, "checkout", "-q", "-B", "main", item.base)
+    git(path, "fetch", "-q", "--no-tags", repo, commit)
+    git(path, "checkout", "-q", "-B", "main", commit)
     (path / ".git" / "FETCH_HEAD").unlink(missing_ok=True)  # it names the repo's address
 
 
@@ -524,7 +576,7 @@ def clone(item: Item, work: Path, origin: Path) -> None:
     `origin` included: the config sends every address to a place that cannot exist, since `ssh` would find the
     maintainer's own keys, whatever `HOME` says. Git leaves that rule out for a remote with a push URL of its own.
     The clone names an author, so a commit needs no question first."""
-    checkout(item, work)
+    checkout(item.repo, item.base, work)
     for key, value in AUTHOR.items():
         git(work, "config", key, value)
     shutil.rmtree(origin, ignore_errors=True)
@@ -668,9 +720,11 @@ def redacted(text: str, secret: str | None) -> str:
 
 
 def table(lines: Iterable[Line], items: Sequence[str]) -> list[str]:
-    """The runs' table as Markdown: each arm's counts and medians, then each item's value in each arm, with every
-    later arm's ratio to the first. A line of a task the corpus no longer holds is left out."""
-    kept = [line for line in lines if line.item in items]
+    """The runs' table of `items` as Markdown: each arm's counts and medians, then each item's value in each arm, with
+    every later arm's ratio to the first. Below it are the quests in no count, whose agent named the repo with the
+    fix."""
+    found = [line for line in lines if line.item in items]
+    kept = [line for line in found if not line.contaminated]
     arms = list(dict.fromkeys(line.arm for line in kept))
     heads = ["Arm", "Quests", *COUNTS, "Reviews", "Refused", "Asked", "Seconds", "Tokens", "USD", "Tool calls"]
     rows = [f"| {' | '.join(heads)} |", f"|{' --- |' * len(heads)}"]
@@ -695,6 +749,8 @@ def table(lines: Iterable[Line], items: Sequence[str]) -> list[str]:
             ratios = {arm: f" ({value / first:.2f}x)" for arm, value in values.items() if first and arm != arms[0]}
             cells.append(" → ".join(shown(value) + ratios.get(arm, "") for arm, value in values.items()))
         rows.append(f"| {' | '.join([item, *cells])} |")
+    if named := [f"{line.run} {line.item}" for line in found if line.contaminated]:
+        rows += ["", f"In no count, since its agent named the repo that holds the fix: {', '.join(named)}."]
     return rows
 
 
