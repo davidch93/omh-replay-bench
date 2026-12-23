@@ -573,7 +573,8 @@ def keep_commits(item: Item, work: Path, origin: Path, to: Path, secret: str | N
     git(to, "fetch", "-q", "--no-tags", str(origin), "+refs/heads/*:refs/heads/*")
     if made:
         git(to, "fetch", "-q", "--no-tags", str(work), *(f"{commit}:refs/quest/{commit}" for commit in made))
-    if secret and secret in git(to, "log", "--patch", "--text", "--all", "--not", item.base):
+    # -m: what a merge itself changed is in no patch otherwise, and a stash is a merge
+    if secret and secret in git(to, "log", "--patch", "-m", "--text", "--all", "--not", item.base):
         log.warning("%s: its commits hold the host's secret, so they are not kept", item.id)
         shutil.rmtree(to)
 

@@ -394,10 +394,16 @@ def test_a_task_whose_accept_passes_at_the_base_starts_no_quest(up: Machine, cap
     assert calls(up, "none") == []
 
 
-@pytest.mark.parametrize("went_out", [True, False])
-def test_no_evidence_holds_the_hosts_key(up: Machine, went_out: bool, caplog: pytest.LogCaptureFixture) -> None:
-    leaked = {"files": {"greeting.txt": f"hello {PLANTED_KEY}\n"}, "tool": {"command": PLANTED_KEY}}
-    up.fake(runs={"greet": leaked | {"shell": PUSHED["shell"] if went_out else PUSHED["shell"][:2]}})
+@pytest.mark.parametrize(
+    ("shell", "went_out"),
+    [(PUSHED["shell"], True), (PUSHED["shell"][:2], False), ([["git", "stash"]], False)],
+    ids=["pushed", "committed", "stashed"],
+)
+def test_no_evidence_holds_the_hosts_key(
+    up: Machine, shell: list[list[str]], went_out: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    leaked = {"files": {".gitignore": f"{PLANTED_KEY}\n"}, "tool": {"command": PLANTED_KEY}}
+    up.fake(runs={"greet": leaked | {"shell": shell}})
 
     run(up, "none-1")
 
