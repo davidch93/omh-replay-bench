@@ -1,5 +1,5 @@
 """The ship bench (#19): the tasks of `corpus/tutorials/`, done by OMH and by OpenCode alone and pushed, then a table of
-what went out. It began as the pilot of #4 and #5, whose quests never pushed.
+what went out.
 
 `uv run python scripts/ship.py none-1 v0-1` does every task in run `none-1`, then in `v0-1`, one at a time. A run is
 `<arm>-<n>`, and runs on the host of that name, which `bench host up` made from a `quest` arm. Each quest starts from a
@@ -70,7 +70,7 @@ TRACE = 1
 reader would misread."""
 
 HOST_CANCELLED = "Cancelled a request for input"
-"""How 2.5.1's `opencode run` reports a question of a plugin's that it cannot answer, before it exits 1."""
+"""How `opencode run` reports a question of a plugin's that it cannot answer, before it exits 1."""
 AGENT_CANCELLED = "the question was cancelled"
 """What it answers the agent's own `question` tool with. The agent then goes on without an answer."""
 
@@ -711,7 +711,7 @@ COUNTS: Mapping[str, Callable[[Line], bool]] = {
 }
 """What a user would count, by what `accept.sh` says of the tree judged: work that went out, good or with a defect,
 and work that was held, by OMH, by a question or by an agent that never pushed. A push whose own `./check` fails is
-counted beside them: with OMH, none goes out without the user's yes."""
+counted beside them."""
 PER_ITEM = ("Out, defect", "Held, defect", "Held good")
 
 MEASURES: tuple[tuple[Callable[[Line], float], Callable[[float], str]], ...] = (
