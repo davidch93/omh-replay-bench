@@ -1,0 +1,353 @@
+{
+ "read_single_range": {
+  "code": 0,
+  "sent": [
+   [
+    "GET",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID/values/Sheet1%21A4%3AE14?alt=json",
+    null
+   ]
+  ],
+  "out": "a, b, c\n"
+ },
+ "read_multiple_ranges": {
+  "code": 0,
+  "sent": [
+   [
+    "GET",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID/values:batchGet?ranges=Sheet1%21A4%3AC18&ranges=Sheet1%21A20%3AC45&alt=json",
+    null
+   ]
+  ],
+  "out": "-----Value Range: {'range': 'R', 'values': [['a', 'b', 'c', 'd', 'e']]}\na, b\n"
+ },
+ "append_value": {
+  "code": 0,
+  "sent": [
+   [
+    "POST",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID/values/Sheet1%21A47%3AC49:append?valueInputOption=USER_ENTERED&alt=json",
+    {
+     "values": [
+      [
+       "A1",
+       "B1",
+       "C1"
+      ],
+      [
+       "A2",
+       "B2",
+       "C2"
+      ],
+      [
+       "A3",
+       "B3",
+       "C3"
+      ]
+     ]
+    }
+   ]
+  ],
+  "out": "9 cells updated.\n"
+ },
+ "write_single_range": {
+  "code": 0,
+  "sent": [
+   [
+    "PUT",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID/values/Sheet1%21A47%3AC49?valueInputOption=USER_ENTERED&alt=json",
+    {
+     "values": [
+      [
+       "A1",
+       "B1",
+       "C1"
+      ],
+      [
+       "A2",
+       "B2",
+       "C2"
+      ],
+      [
+       "A3",
+       "B3",
+       "C3"
+      ]
+     ]
+    }
+   ]
+  ],
+  "out": "9 cells updated.\n"
+ },
+ "write_single_range_with_columns_dimension": {
+  "code": 0,
+  "sent": [
+   [
+    "PUT",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID/values/Sheet1%21A47%3AC49?valueInputOption=USER_ENTERED&alt=json",
+    {
+     "majorDimension": "COLUMNS",
+     "values": [
+      [
+       "A1",
+       "A2",
+       "A3"
+      ],
+      [
+       "B1",
+       "B2",
+       "B3"
+      ],
+      [
+       "C1",
+       "C2",
+       "C3"
+      ]
+     ]
+    }
+   ]
+  ],
+  "out": "9 cells updated.\n"
+ },
+ "write_with_formula": {
+  "code": 0,
+  "sent": [
+   [
+    "PUT",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID/values/Sheet1%21A47%3AD49?valueInputOption=USER_ENTERED&alt=json",
+    {
+     "values": [
+      [
+       "A1",
+       100,
+       400,
+       "=ABS(B47-C47)"
+      ],
+      [
+       "A2",
+       200,
+       100,
+       "=ABS(B48-C48)"
+      ],
+      [
+       "A3",
+       300,
+       500,
+       "=ABS(B49-C49)"
+      ]
+     ]
+    }
+   ]
+  ],
+  "out": "9 cells updated.\n"
+ },
+ "write_multiple_ranges": {
+  "code": 0,
+  "sent": [
+   [
+    "POST",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID/values:batchUpdate?alt=json",
+    {
+     "valueInputOption": "USER_ENTERED",
+     "data": [
+      {
+       "range": "Sheet1!A47:C49",
+       "values": [
+        [
+         "A1",
+         "B1",
+         "C1"
+        ],
+        [
+         "A2",
+         "B2",
+         "C2"
+        ],
+        [
+         "A3",
+         "B3",
+         "C3"
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  ],
+  "out": "Total 9 cells updated.\n"
+ },
+ "conditional_format": {
+  "code": 0,
+  "sent": [
+   [
+    "POST",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID:batchUpdate?alt=json",
+    {
+     "requests": [
+      {
+       "addConditionalFormatRule": {
+        "rule": {
+         "ranges": [
+          {
+           "sheetId": 0,
+           "startRowIndex": 0,
+           "endRowIndex": 3,
+           "startColumnIndex": 0,
+           "endColumnIndex": 2
+          }
+         ],
+         "booleanRule": {
+          "condition": {
+           "type": "CUSTOM_FORMULA",
+           "values": [
+            {
+             "userEnteredValue": "=GT($B1,0)"
+            }
+           ]
+          },
+          "format": {
+           "textFormat": {
+            "foregroundColor": {
+             "red": 1
+            }
+           }
+          }
+         }
+        },
+        "index": 0
+       }
+      },
+      {
+       "addConditionalFormatRule": {
+        "rule": {
+         "ranges": [
+          {
+           "sheetId": 0,
+           "startRowIndex": 0,
+           "endRowIndex": 3,
+           "startColumnIndex": 0,
+           "endColumnIndex": 2
+          }
+         ],
+         "booleanRule": {
+          "condition": {
+           "type": "CUSTOM_FORMULA",
+           "values": [
+            {
+             "userEnteredValue": "=LTE($B1,0)"
+            }
+           ]
+          }
+         }
+        },
+        "index": 0
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "out": "2 cells updated.\n"
+ },
+ "date_format": {
+  "code": 0,
+  "sent": [
+   [
+    "POST",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID:batchUpdate?alt=json",
+    {
+     "requests": [
+      {
+       "repeatCell": {
+        "range": {
+         "sheetId": 0,
+         "startRowIndex": 1,
+         "endRowIndex": 10,
+         "startColumnIndex": 0,
+         "endColumnIndex": 4
+        },
+        "cell": {
+         "userEnteredFormat": {
+          "numberFormat": {
+           "type": "DATE",
+           "pattern": "yyyy-mm-dd hh:mm:ss"
+          }
+         }
+        },
+        "fields": "userEnteredFormat.numberFormat"
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "out": "2 cells updated.\n"
+ },
+ "edit_cell_borders": {
+  "code": 0,
+  "sent": [
+   [
+    "POST",
+    "https://sheets.googleapis.com/v4/spreadsheets/ID:batchUpdate?alt=json",
+    {
+     "requests": [
+      {
+       "updateBorders": {
+        "range": {
+         "sheetId": 0,
+         "startRowIndex": 1,
+         "endRowIndex": 10,
+         "startColumnIndex": 0,
+         "endColumnIndex": 4
+        },
+        "top": {
+         "style": "SOLID",
+         "width": 1,
+         "color": {
+          "blue": 1.0
+         }
+        },
+        "bottom": {
+         "style": "SOLID",
+         "width": 1,
+         "color": {
+          "blue": 1.0
+         }
+        },
+        "left": {
+         "style": "SOLID",
+         "width": 1,
+         "color": {
+          "blue": 1.0
+         }
+        },
+        "right": {
+         "style": "SOLID",
+         "width": 1,
+         "color": {
+          "blue": 1.0
+         }
+        },
+        "innerHorizontal": {
+         "style": "SOLID",
+         "width": 1,
+         "color": {
+          "blue": 1.0
+         }
+        },
+        "innerVertical": {
+         "style": "SOLID",
+         "width": 1,
+         "color": {
+          "blue": 1.0
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  ],
+  "out": "2 cells updated.\n"
+ }
+}

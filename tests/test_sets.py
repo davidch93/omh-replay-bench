@@ -444,7 +444,7 @@ def test_a_corpus_no_set_can_be_made_of_is_not_imported(
 
 
 CORPORA = sorted(info.parent for info in (Path(__file__).parents[1] / "corpus").glob("*/set.toml"))
-"""The answer keys under `corpus/`. Its other folder, `tutorials`, holds tasks to do, and no set to import."""
+"""The answer keys under `corpus/`. Its other folders hold tasks to do, and no set to import."""
 
 
 @pytest.mark.parametrize("source", CORPORA, ids=lambda path: path.name)

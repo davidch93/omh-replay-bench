@@ -102,7 +102,7 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
     events for item `<key>` as `runs.<key>` in `fake.json` plants them, by default one step and a reply with one
     finding:
     - `gh`: arguments the role runs `gh` with, in its directory, its output streamed as a shell call's;
-    - `tool`: a tool call's input, streamed before the steps;
+    - `tool`: a tool call's input, streamed before the steps: a shell's where it holds a `command`, else a file read's;
     - `files`: files the role writes, each path's text;
     - `shell`: commands the role then runs in its directory, each an argv, such as a commit and its push;
     - `question`: what the role's own question is answered with, streamed as a failed `question` call;
@@ -143,7 +143,8 @@ def run(argv: list[str], settings: dict[str, Any]) -> int:
             part={"tool": "shell", "state": {"input": {"command": "gh"}, "output": done.stdout + done.stderr}},
         )
     if "tool" in plan:
-        emit("tool_use", part={"tool": "read", "state": {"status": "completed", "input": plan["tool"], "output": ""}})
+        name = "shell" if "command" in plan["tool"] else "read"
+        emit("tool_use", part={"tool": name, "state": {"status": "completed", "input": plan["tool"], "output": ""}})
     for path, text in plan.get("files", {}).items():
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(text, encoding="utf-8")

@@ -9,8 +9,8 @@ purpose, update the rule in the same commit.
   It lives in the data root outside this repo, and never enters a commit, an issue or a PR here, quoted or paraphrased.
 - **What the repo holds:** the engine, its docs, `config.example.toml`, `arms/example.toml`, synthetic test fixtures,
   versioned prompts, `scripts/`, and `corpus/`: the hand-written sources of the v0 sets and the ship bench's tasks (#2,
-  #3). Everything in `corpus/` derives from public repos, so field content still never enters the repo. Nothing else.
-  An arm you run names your providers, so it lives in the data root's `arms/`.
+  #3, #20). Everything in `corpus/` derives from public repos, so field content still never enters the repo. Nothing
+  else. An arm you run names your providers, so it lives in the data root's `arms/`.
 - **What the guard refuses.** `field-guard` (`src/replay_bench/guard.py`, also `bench guard <path>…`) runs through
   pre-commit on every staged file and on the commit message. It reads what git records: a symlink's target path, and
   a message only down to git's scissors line. It refuses three things: an absolute home path, the corpora directory's
@@ -78,10 +78,15 @@ purpose, update the rule in the same commit.
 - **Every commit of a quest is kept, pushed or not.** `commits.git` holds the remote's branches as its own, so what
   went out stays told apart, and each commit of the clone under `refs/quest/`. A commit that was held is half of what
   the bench compares, and the next quest clears the clone that made it.
-- **Nothing of the judge's reaches an agent**: not `accept.sh`, the files beside it or the rubric, in the ask, the
-  clone or the repo's history.
-- **An `accept.sh` fails at its base and passes on a solution written by hand** before it counts. It checks what the
-  ask says or plainly implies, never how that was done.
+- **Nothing of the judge's reaches an agent**: not `accept.sh`, the files beside it, the rubric or the known answers,
+  in the ask, the clone or the repo's history. A quest whose shell named the item's public repo, where the fix is
+  merged, is in no count.
+- **An `accept.sh` is proven before it counts.** It fails at its base. A trap's also fails on the commit that was
+  refused and passes on the one that was merged, which `item.toml` names, so the script tries them itself. A task with
+  no known answers has a solution written by hand. It checks what the ask says or plainly implies, never how that was
+  done.
+- **The runs that chose the set are in no comparison.** A trap stays because OpenCode alone failed it in them, so to
+  count them again would favour the other arm.
 
 ## Outcomes, formats and the CLI
 

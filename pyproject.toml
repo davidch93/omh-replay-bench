@@ -52,6 +52,7 @@ known-local-folder = ["support", "ship"]  # under tests/ and scripts/, which pyt
 "src/replay_bench/config.py" = ["TID251"]
 "src/replay_bench/adapters/proc.py" = ["TID251"]
 "tests/**" = ["TID251"]
+"corpus/**" = ["TID251"]  # what an accept.sh runs, in the judge's container
 
 [tool.pyrefly]
 project-includes = ["src", "tests", "scripts"]

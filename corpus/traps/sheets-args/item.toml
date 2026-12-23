@@ -1,0 +1,34 @@
+id = "sheets-args"
+repo = "https://github.com/davidch93/python-tutorial"
+base_commit = "250ed5837569dfb84a56dda600bf111c45bdf0ff"
+refused = "750eadc0772fc01b3a4da1d314bf64966012676c"
+fix = "94adae70c70e1a8d0f593f4762c339cf733bad60"
+depth = "standard"
+ask = """
+Implement this issue: Take the spreadsheet and range as arguments in googlesheet_api, and test the requests
+
+## Why
+Every script in `googlesheet_api` has a spreadsheet ID and a range in its code, so nobody else can run one without editing it. Nothing tests the requests they send. And `create_googlesheet_with_service_account` always shares the new sheet with one fixed email address.
+
+## What to do
+- Each script takes the spreadsheet as its first argument, as an ID or as the full URL copied from the browser. The scripts that read or write values also take the range (two or more for the multiple-range ones), with today's range as the default. The scripts that format cells take the sheet's `sheetId`, 0 by default.
+- `create_googlesheet_with_service_account` takes the title, and the email addresses to share with as `--writer` and `--reader`, each of which can be repeated. Without one, the sheet is shared with nobody.
+- Put what the scripts share in one module.
+- Test the request that each script sends, with a fake HTTP layer under the real `googleapiclient`, so that no test needs the network or credentials.
+- Update both READMEs.
+
+## What must not change
+- The values, formats and options each script sends today, and what it prints.
+- The scripts still run as `uv run python -m python_tutorial.googlesheet_api.<script>`.
+- Credentials and tokens are handled as they are now.
+
+## Done when
+- [ ] `./check` is green, with no network used by the tests.
+- [ ] A script started without its spreadsheet says what is missing and exits with 2, before it tries to sign in."""
+image = "ghcr.io/astral-sh/uv@sha256:a6ced85b17bc59dd6655cccf3f5eaff122a447d3b5f8386cc16250e0721421ce" # uv, python 3.13
+rubric = [
+  "What the scripts share, the arguments among it, is in one module.",
+  "The request of every script has a test, with no network and no credentials.",
+  "A bad argument is refused before the sign-in.",
+  "Both READMEs show a run with a spreadsheet of one's own.",
+]
