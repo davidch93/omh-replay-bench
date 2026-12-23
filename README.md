@@ -167,8 +167,8 @@ after that review fixed. To add one, copy an item's directory and hold it to the
 ### The `tutorials` corpus
 
 [`corpus/tutorials/`](corpus/tutorials) holds the tasks that compare OMH with OpenCode alone (#3). Each is an
-upgrade or a port that one of the maintainer's public `*-tutorial` repos needs anyway. The first four are the pilot's,
-chosen to differ in what can go wrong:
+upgrade or a port that one of the maintainer's public `*-tutorial` repos needs anyway. They differ in what can go
+wrong:
 
 | Item | Depth | What its build doesn't show |
 | --- | --- | --- |
@@ -269,7 +269,7 @@ It needs Docker, since both the agent and the judge run a repo's `./check`: put 
 And put `GIT_ALLOW_PROTOCOL = "file"` there: what keeps a quest's push off the network is its clone's config, which an
 agent can change, and with this variable git itself reaches nothing but a path on the machine.
 Both arms deny `external_directory`, `webfetch` and `websearch` in `[host.overlay]`, and `timeout_s` leaves room for
-four checks and two reviews, the most OMH runs in one quest.
+two reviews, the most OMH runs in one quest, and for a check of each commit that the agent pushes.
 
 On `claude-agent`, a host keeps the Claude Code that `claude` on your `PATH` named when it came up, and the script
 refuses two hosts on different versions. It can't see which version an earlier run had: to add a run to an arm after an
@@ -315,7 +315,8 @@ to the first. An arm's row counts each quest once, by whether its work went out 
 | **Pushed** | Out good | Out, defect |
 | **Not pushed** | Held good | Held, defect |
 
-- **Out, check fails** counts the pushes whose own `./check` fails. With OMH, none goes out without your yes.
+- **Out, check fails** counts the pushes whose own `./check` fails here. In an OMH arm it passed for OMH first, as
+  where the agent edited `./check` and the judge ran the base's own.
 - **Reviews** are the Critic's that came back, and **Refused** those that held the push.
 - **Held** work was held by OMH, by a question, or by an agent that never pushed: the line's `guard` and `asked` say
   which.
