@@ -61,7 +61,7 @@ OMH:
   `bun run critic-brief` prints each brief, and nothing else of OMH runs.
 - **A quest's agent.** A `quest` arm does a task instead of reviewing one, with the agent a user talks to: OMH's
   `conductor`, or OpenCode's own `build` where the arm has no `[omh]`. Only `scripts/ship.py` runs one.
-- **A bundle.** `bundle = "<path>"`, a built OMH bundle, kept for omh#32's artifact.
+- **A bundle.** `bundle = "<path>"`, a built OMH package's directory, such as a release's tag, unpacked.
 
 An arm runs on a scratch OpenCode host of its own, under the hosts root (by default
 `$XDG_STATE_HOME/omh-replay-bench/hosts/`). An arm that pins a model names one of your providers, an internal name
