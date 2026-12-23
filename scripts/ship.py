@@ -22,7 +22,7 @@ import statistics
 import sys
 import time
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import TextIO
@@ -720,13 +720,14 @@ def redacted(text: str, secret: str | None) -> str:
 # The table
 
 
-def table(lines: Iterable[Line], items: Sequence[str]) -> list[str]:
+def table(lines: Sequence[Line], items: Sequence[str]) -> list[str]:
     """The runs' table of `items` as Markdown: each arm's counts and medians, then each item's value in each arm, with
     every later arm's ratio to the first. Below it are the quests in no count, whose agent named the repo with the
-    fix."""
+    fix. The arms are in the order of all of `lines`, so a quest done over, whose line comes last, moves no arm, and
+    every folder's ratios are to the same one."""
     found = [line for line in lines if line.item in items]
     kept = [line for line in found if not line.contaminated]
-    arms = list(dict.fromkeys(line.arm for line in kept))
+    arms = [arm for arm in dict.fromkeys(line.arm for line in lines) if any(line.arm == arm for line in kept)]
     heads = ["Arm", "Quests", *COUNTS, "Reviews", "Refused", "Asked", "Seconds", "Tokens", "USD", "Tool calls"]
     rows = [f"| {' | '.join(heads)} |", f"|{' --- |' * len(heads)}"]
     for arm in arms:
