@@ -100,8 +100,8 @@ class Item:
 
     @property
     def public_name(self) -> str:
-        """`<owner>/<name>`, which every address of its repo on the web holds."""
-        return "/".join(self.repo.rsplit("/", 2)[-2:])
+        """`<owner>/<name>`, which every address of its repo on the web holds, whichever one `repo` is."""
+        return "/".join(re.split("[/:]", self.repo.removesuffix(".git"))[-2:])
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
