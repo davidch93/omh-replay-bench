@@ -593,14 +593,15 @@ def omh_said(trace: Path) -> tuple[tuple[str, ...], str | None, tuple[str, ...]]
     """What OMH's trace holds of a quest's pushes: each review's verdict, the model of the last review that names one,
     and the guard's verdict on each push, with its rule where it has one. OMH's `docs/reference/files.md` gives the
     rows. A line that is no such row is skipped, as OMH's own reader skips it. One of another version is not: skipped,
-    it would read as an OMH that reviewed nothing, so the script stops there."""
+    it would read as an OMH that reviewed nothing, so the script stops there. It is read as bytes, whose lines end at a
+    newline alone: a string's also end at characters such as U+2028, which a row can quote from the Critic."""
     reviews: list[str] = []
     guard: list[str] = []
     critic: str | None = None
-    for text in trace.read_text(encoding="utf-8").splitlines() if trace.is_file() else ():
+    for text in trace.read_bytes().splitlines() if trace.is_file() else ():
         try:
             row = json.loads(text)
-        except json.JSONDecodeError:
+        except ValueError:  # no JSON, or cut off inside a character
             continue
         if not isinstance(row, dict) or (kind := row.get("kind")) not in ("review", "ship"):
             continue

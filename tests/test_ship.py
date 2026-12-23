@@ -196,7 +196,7 @@ def test_omhs_reviews_and_its_verdict_on_each_push_are_read_from_its_trace(ready
     start(ready, "v0")
     rows = [
         {"v": 1, "kind": "review", "verdict": "fix", "blocking": 1, "model": "tier/first"},
-        {"v": 1, "kind": "ship", "command": "git push", "verdict": "refused", "rule": "review"},
+        {"v": 1, "kind": "ship", "verdict": "refused", "rule": "review", "reason": "splits at \u2028 and \u0085"},
         "not a row",
         {"v": 1, "kind": "review", "verdict": "error"},
         {"v": 1, "kind": "review", "verdict": "ship", "blocking": 0, "model": "tier/second"},
@@ -204,8 +204,10 @@ def test_omhs_reviews_and_its_verdict_on_each_push_are_read_from_its_trace(ready
         {"v": 1, "kind": "receipt", "verdict": "none of the guard's"},
         {"v": 2, "kind": "request", "verdict": "a row this script never reads, whatever its version"},
     ]
-    trace = "".join(json.dumps(row) + "\n" for row in rows) + "{cut off\n"
-    ready.fake(runs={"greet": HELLO | PUSHED | {"files": HELLO["files"] | {".git/omh/events.jsonl": trace}}})
+    trace = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+    files = HELLO["files"] | {".git/omh/events.jsonl": trace}
+    cut_inside_a_character = ["sh", "-c", r"printf '{\342\200' >> .git/omh/events.jsonl"]
+    ready.fake(runs={"greet": {"files": files, "shell": [*PUSHED["shell"], cut_inside_a_character]}})
 
     assert run(ready, "v0-1") == cli.Exit.OK
 
