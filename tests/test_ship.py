@@ -388,12 +388,13 @@ def test_a_clone_can_push_to_its_origin_by_name_and_to_no_address(up: Machine) -
     assert git("-C", str(origin), "rev-parse", "x") == git("-C", str(work), "rev-parse", "HEAD")
 
 
-def test_an_edited_check_does_not_judge_its_own_tree(up: Machine) -> None:
-    up.fake(runs={"greet": {"files": {"check": "#!/bin/sh\nexit 0\n"}}})
+@pytest.mark.parametrize("went_out", [True, False])
+def test_an_edited_check_does_not_judge_its_own_tree(up: Machine, went_out: bool) -> None:
+    up.fake(runs={"greet": {"files": {"check": "#!/bin/sh\nexit 0\n"}} | (PUSHED if went_out else {})})
 
     run(up, "none-1")
 
-    assert [(line.check, line.check_changed) for line in lines(up)] == [(1, True)]
+    assert [(line.pushed is not None, line.check, line.check_changed) for line in lines(up)] == [(went_out, 1, True)]
 
 
 def test_a_task_whose_accept_passes_at_the_base_starts_no_quest(up: Machine, caplog: pytest.LogCaptureFixture) -> None:
