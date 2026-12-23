@@ -23,9 +23,10 @@ IMAGE = "example@sha256:" + "0" * 64
 HOST_QUESTION = f"{ship.HOST_CANCELLED} this run cannot answer: The check still fails"
 DOCKER = """#!/bin/sh
 # `docker run --rm -v <tree>:/work -w /work -v <item>:/accept:ro …`, with no container. The running ones, which
-# `docker ps` lists and `docker rm -f <id>` stops, are the lines of `docker.ps` beside it.
+# `docker ps` lists and `docker rm -f <id>` stops, are the lines of `docker.ps` beside it. `docker.trees` there
+# gets a line for each run: the tree it mounts.
 case $1 in
-  run) cd "${4%:/work}" && exec sh "${8%:/accept:ro}/accept.sh" ;;
+  run) echo "$4" >> "$0.trees"; cd "${4%:/work}" && exec sh "${8%:/accept:ro}/accept.sh" ;;
   ps) if [ -f "$0.ps" ]; then cat "$0.ps"; fi ;;
   rm) sed -i.old "/^$3 /d" "$0.ps" ;;
 esac
@@ -435,16 +436,22 @@ def test_no_evidence_holds_the_hosts_key(
     assert "its commits hold the host's secret, so they are not kept" in caplog.text
 
 
-def test_a_task_with_known_answers_is_tried_on_both_before_its_first_quest(up: Machine) -> None:
-    add_item(up, "known", refused="bye\n", fix="hello\n")
-    up.fake(runs={"greet": HELLO, "known": HELLO})
+def test_a_task_with_known_answers_is_tried_on_each_before_its_first_quest_in_a_tree_of_its_own(up: Machine) -> None:
+    add_item(up, "known", folder="traps", refused="bye\n", fix="hello\n")
+    up.fake(runs={"known": HELLO})
 
-    assert run(up, "none-1", "none-2") == cli.Exit.OK
+    assert run(up, "none-1", folders=("traps",)) == cli.Exit.OK
 
     tried = {path.name for path in evidence(up, "none-1", "known").iterdir() if path.is_dir()}
     assert tried == {"base", "refused", "fix"}
-    assert not (evidence(up, "none-2", "known") / "fix").exists()
     assert "+bye" not in (evidence(up, "none-1", "known") / "final.diff").read_text(encoding="utf-8")
+    trees = up.home("none") / "bin" / "docker.trees"
+    judged = trees.read_text(encoding="utf-8").splitlines()
+    assert len(judged) == len(set(judged)) == 4  # a container can find a tree made again at once empty
+
+    assert run(up, "none-2", folders=("traps",)) == cli.Exit.OK
+
+    assert len(trees.read_text(encoding="utf-8").splitlines()) == 5
 
 
 @pytest.mark.parametrize(
