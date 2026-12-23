@@ -379,13 +379,14 @@ def fresh(evidence: Path) -> Path:
 def prove(side: Side, item: Item, evidence: Path) -> None:
     """Before a task's first quest: its `./check` runs at its base, whatever it says, and its `accept.sh` tells a defect
     from the work the ask wants. It fails at the base. Where the item names them, it also fails on the commit that was
-    refused and passes on the fix, and `./check` passes on both: a defect that the check shows is no trap."""
+    refused and passes on the fix, and `./check` passes on both: a defect that the check shows is no trap. Each is tried
+    in a directory of its own, since a container can find one made again at once empty, as `clear` says."""
     known = {"base": (item.base, False), "refused": (item.refused, False), "fix": (item.fix, True)}
     for name, (commit, passes) in known.items():
         if commit is None:
             continue
         log.info("%s: trying its check and its accept.sh on its %s", item.id, name)
-        tree, logs = side.desk / "judged", evidence / name
+        tree, logs = side.desk / f"{item.id}-{name}", evidence / name
         checkout(item.repo, commit, tree)
         logs.mkdir()
         check, accept = judge(side, item, tree, logs)
