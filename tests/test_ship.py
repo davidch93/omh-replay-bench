@@ -643,7 +643,8 @@ def test_the_table_counts_what_went_out_and_what_was_held_then_each_items_ratios
     gone = replace(out_defect, item="replaced", seconds=9000)
     named = replace(out_defect, seconds=9000, contaminated=True)
 
-    lines = [named, out_defect, out_good, out_red, held_defect, fixed, held_good, gone]
+    # the first arm's quests were done over, so their lines come last
+    lines = [named, held_defect, fixed, held_good, gone, out_defect, out_good, out_red]
     assert ship.table(lines, ["a", "b", "c"]) == [
         "| Arm | Quests | Out good | Out, defect | Out, check fails | Held, defect | Held good | Reviews | Refused "
         "| Asked | Seconds | Tokens | USD | Tool calls |",
