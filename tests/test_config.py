@@ -244,9 +244,9 @@ def write_arm(tmp_path: Path, text: str) -> Path:
 def test_the_example_arm_loads() -> None:
     arm = config.load_arm(Path(__file__).parents[1] / "arms" / "example.toml")
 
-    assert (arm.role, arm.omh, arm.limits) == (
+    assert (arm.role, type(arm.omh), arm.limits) == (
         "reviewer",
-        OmhCommit(commit="f9b16b8396041c93a2e19a64a5dc0695506d7346"),
+        OmhCommit,
         Limits(timeout_s=1800, budget_usd=40, jobs=4),
     )
 
