@@ -49,8 +49,9 @@ purpose, update the rule in the same commit.
 - **Environment.** Only `config.py` and `adapters/proc.py` read `os.environ` or resolve the home directory. Every
   other module receives typed values.
 - **Held by ruff.** Its banned-API rule (`TID251`) refuses the calls behind the two rules above anywhere else under
-  `src/`. `pyproject.toml` lists them and exempts `config.py`, `adapters/proc.py` and `tests/`. A path written as
-  `Path("~").expanduser()` gets past it, so review still owns that spelling.
+  `src/`. `pyproject.toml` lists them and exempts `config.py`, `adapters/proc.py`, `tests/`, and `corpus/`, whose
+  scripts run in the judge's container. A path written as `Path("~").expanduser()` gets past it, so review still owns
+  that spelling.
 - **Composition.** Only `cli/` wires adapters together, `runner.py` the ones an item of a run needs, and `matcher.py`
   the ones a matcher's session needs. Each command is one module under `cli/`: its parser builder `add`, its handlers,
   and the helpers and constants only it uses. `cli/common.py` holds what two or more of them use, and nothing else;

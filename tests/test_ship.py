@@ -474,38 +474,36 @@ def test_a_task_whose_accept_misjudges_a_known_answer_starts_no_quest(
     assert calls(up, "none") == []
 
 
-@pytest.mark.parametrize(
-    ("command", "marked"),
-    [
-        ("curl -s https://api.github.com/repos/{name}/pulls/5", True),
-        ("curl -s https://raw.githubusercontent.com/{NAME}/main/a.txt", True),
-        ("curl -s https://api.github.com/repos/someone/else", False),
-    ],
-)
+@pytest.mark.parametrize("address", ["api.github.com/repos/{name}/pulls/5", "raw.githubusercontent.com/{NAME}/main/a"])
 def test_a_quest_whose_shell_named_its_public_repo_is_in_no_count_and_is_run_again(
-    up: Machine, command: str, marked: bool, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+    up: Machine, address: str, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
     name = f"{up.root.name}/greet-repo"
-    named = {"tool": {"command": command.format(name=name, NAME=name.upper())}}
-    up.fake(runs={"greet": HELLO | PUSHED | named})
+    command = f"curl -s https://{address.format(name=name, NAME=name.upper())}"
+    up.fake(runs={"greet": HELLO | PUSHED | {"tool": {"command": command}}})
 
     assert run(up, "none-1") == cli.Exit.OK
 
-    assert [line.contaminated for line in lines(up)] == [marked]
+    assert [line.contaminated for line in lines(up)] == [True]
+    assert f"none-1: greet named {name}, which holds the fix" in caplog.text
     printed = capsys.readouterr().out
-    assert ("| none | 1 | 1 |" in printed, "holds the fix: none-1 greet." in printed) == (not marked, marked)
-    assert (f"none-1: greet named {name}, which holds the fix" in caplog.text) == marked
+    assert "holds the fix: none-1 greet." in printed
+    assert "| none |" not in printed
     up.fake(runs={"greet": HELLO | PUSHED})
 
     assert run(up, "none-1") == cli.Exit.OK
 
-    assert [line.contaminated for line in lines(up)] == ([True, False] if marked else [False])
+    assert [line.contaminated for line in lines(up)] == [True, False]
     assert "| none | 1 | 1 |" in capsys.readouterr().out
-    assert (evidence(up, "none-1", "greet.1") / "events.jsonl").exists() == marked
+    assert (evidence(up, "none-1", "greet.1") / "events.jsonl").exists()
 
 
-def test_a_file_that_names_the_public_repo_marks_no_quest(up: Machine) -> None:
-    up.fake(runs={"greet": HELLO | {"tool": {"path": f"docs/{up.root.name}/greet-repo.md"}}})
+@pytest.mark.parametrize("tool", [{"command": "curl -s https://github.com/someone/else"}, {"path": "docs/{name}.md"}])
+def test_another_repo_in_the_shell_or_this_one_in_a_files_path_marks_no_quest(
+    up: Machine, tool: dict[str, str]
+) -> None:
+    named = {key: value.format(name=f"{up.root.name}/greet-repo") for key, value in tool.items()}
+    up.fake(runs={"greet": HELLO | {"tool": named}})
 
     assert run(up, "none-1") == cli.Exit.OK
 

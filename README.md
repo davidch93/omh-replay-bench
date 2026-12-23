@@ -281,8 +281,8 @@ uv run bench run <data>/arms/v0.toml gpt-2                             # the res
 ## Running the ship bench
 
 The ship bench compares OMH with OpenCode alone where OMH acts: at the push. Each arm's agent does each of
-[its tasks](#the-ship-benchs-tasks) and is asked to push it, and the bench judges what reached the remote. It
-is one script, and its arms are `quest` arms that differ in `[omh]` alone, each up on the host of its name:
+[its tasks](#the-ship-benchs-tasks) and is asked to push it, and the bench judges what reached the remote. It is one
+script, and its arms are `quest` arms that differ in `[omh]` alone, each up on the host of its name:
 
 ```sh
 uv run bench host up <data>/arms/none.toml
