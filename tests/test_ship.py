@@ -512,6 +512,15 @@ def test_a_file_that_names_the_public_repo_marks_no_quest(up: Machine) -> None:
     assert [line.contaminated for line in lines(up)] == [False]
 
 
+@pytest.mark.parametrize(
+    "repo", ["https://host.invalid/me/app", "https://host.invalid/me/app.git", "git@host.invalid:me/app"]
+)
+def test_a_repo_has_one_public_name_whichever_address_its_task_gives(ready: Machine, repo: str) -> None:
+    [item] = ship.read_items(ready.root / "items")
+
+    assert replace(item, repo=repo).public_name == "me/app"
+
+
 def test_each_folder_of_tasks_gets_a_table_of_its_own(up: Machine, capsys: pytest.CaptureFixture[str]) -> None:
     add_item(up, "part", folder="others")
     up.fake(runs={"greet": HELLO | PUSHED, "part": HELLO})
